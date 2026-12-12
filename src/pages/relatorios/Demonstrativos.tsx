@@ -12,7 +12,7 @@ import {
   LancDemo, MovDemo, LinhaDemo, montarDre, montarDfc, montarBalanco, montarMei, grupoDe
 } from '@/lib/demonstrativos'
 
-interface PedidoApiRow { status: string; valor: string; valor_pago?: string | null; status_pagamento?: string | null }
+interface PedidoApiRow { id: string; status: string; valor: string; valor_pago?: string | null; status_pagamento?: string | null }
 interface EquipApiRow { nome: string; tipo: string; valor?: string | null; aquisicao?: string | null; vida_util_anos?: number | null }
 interface MaterialApiRow { estoque_g: string; preco_kg: string }
 interface ProdutoProntoApiRow { quantidade: number | string; custo_unitario: string | null }
@@ -112,9 +112,10 @@ export function Demonstrativos() {
   const categorias = catErro || catApi.length === 0 ? categoriasPadrao : catApi
   const nomeCategoria = (k: string) => categorias.find(c => c.chave === k)?.nome ?? k
 
-  const lancs: LancDemo[] = useMemo(() => (lancErro ? [] : lancApi.map(normalizarLancamento)).map(l => ({
-    data: l.data, tipo: l.tipo, valor: l.valor, categoria: l.categoria, status: l.status, vencimento: l.vencimento, descricao: l.descricao
-  })), [lancApi, lancErro])
+  const lancs: LancDemo[] = useMemo(() => (lancErro ? [] : lancApi).map(raw => {
+    const l = normalizarLancamento(raw)
+    return { data: l.data, tipo: l.tipo, valor: l.valor, categoria: l.categoria, status: l.status, vencimento: l.vencimento, descricao: l.descricao, pedidoId: raw.pedido_id ?? null }
+  }), [lancApi, lancErro])
   const movs: MovDemo[] = useMemo(() => movApi.map(m => ({ tipo: m.tipo, valor: Number(m.valor), data: m.data.slice(0, 10), afeta_caixa: m.afeta_caixa })), [movApi])
   const equips = useMemo(() => equipApi.filter(e => numeroBR(e.valor) > 0).map(e => ({
     nome: e.nome, valor: numeroBR(e.valor), aquisicao: e.aquisicao ? e.aquisicao.slice(0, 10) : null, vida_util_anos: Number(e.vida_util_anos) || 0
@@ -129,7 +130,7 @@ export function Demonstrativos() {
     [lancs, movs, per.de, per.ate, categorias])
   const balanco = useMemo(() => montarBalanco({
     lancamentos: lancs, movimentos: movs, equipamentos: equips, hoje,
-    pedidos: pedidosApi.map(p => ({ status: p.status, valor: numeroBR(p.valor), valor_pago: numeroBR(p.valor_pago), status_pagamento: p.status_pagamento })),
+    pedidos: pedidosApi.map(p => ({ id: p.id, status: p.status, valor: numeroBR(p.valor), valor_pago: numeroBR(p.valor_pago), status_pagamento: p.status_pagamento })),
     materiais: materiaisApi.map(m => ({ estoque_g: numeroBR(m.estoque_g), preco_kg: numeroBR(m.preco_kg) })),
     produtosProntos: prontosApi.map(x => ({ quantidade: numeroBR(x.quantidade), custo_unitario: numeroBR(x.custo_unitario) }))
   }), [lancs, movs, equips, pedidosApi, materiaisApi, prontosApi, hoje])
@@ -336,7 +337,8 @@ export function Demonstrativos() {
                 {Math.abs(balanco.ajusteCaixa) > 0.005 && (
                   <li>
                     O caixa aqui está {balanco.ajusteCaixa < 0 ? 'menor' : 'maior'} em {formatMoney(Math.abs(balanco.ajusteCaixa))} do que no Financeiro:
-                    pedido entregue entra no Financeiro como recebido mesmo sem pagamento, e sinal de pedido não entregue não entra. Aqui o que ainda não foi pago virou “a receber” e o sinal virou dívida com o cliente.
+                    há pedidos em que o que entrou no Financeiro não bate com o pagamento marcado no pedido (em geral, pedidos antigos que entraram cheios na entrega).
+                    Confira o pagamento desses pedidos — o SQL de conferência da migração 028 lista quais são.
                   </li>
                 )}
                 {equipSemData > 0 && <li>{equipSemData} impressora(s) sem data de aquisição no Maquinário: a depreciação delas fica zerada até você preencher.</li>}
