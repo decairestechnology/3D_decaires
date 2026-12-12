@@ -17,7 +17,7 @@ import { api } from '@/lib/api'
 import { soData, formatarDataBR } from '@/lib/date'
 import { hojeLocal, diasAte, lerValor, motivoErro, LancamentoApiRow, normalizarLancamento } from '@/lib/financeiro'
 import {
-  ItemAgenda, CategoriaAgenda, categoriaInfo, ocorrencias, proximaAposConcluir, categoriaDespesaRotina, descreverFrequencia, somarDias,
+  ItemAgenda, CategoriaAgenda, categoriaInfo, ocorrencias, proximaAposConcluir, categoriaDespesaRotina, descreverFrequencia, somarDias, diaDaSemana, proximoDiaDaSemana, NOMES_DIA_SEMANA,
   UnidadeRotina, DIAS_COBRAR_ORCAMENTO
 } from '@/lib/agenda'
 
@@ -98,6 +98,7 @@ export function Agenda() {
   const [confirmandoId, setConfirmandoId] = useState<string | null>(null)
   const [historicoAberto, setHistoricoAberto] = useState<string | null>(null)
   const [salvando, setSalvando] = useState(false)
+  const [excluindoRotina, setExcluindoRotina] = useState(false)
 
   const rotinas = rotinasErro ? [] : rotinasApi.filter(r => r.ativo)
   const impressoras = equipApi.filter(e => e.tipo === 'impressora')
@@ -124,7 +125,7 @@ export function Agenda() {
       ocorrencias(prox, r.intervalo, r.unidade, r.dia_do_mes, de, ate).forEach(d => {
         itens.push({
           chave: `rt-${r.id}-${d}`, origem: 'rotina', categoria: rotinaParaCategoria[r.tipo], data: d, titulo: r.titulo,
-          sub: r.equipamento_nome ?? descreverFrequencia(r.intervalo, r.unidade, r.dia_do_mes), previsto: d !== prox, refId: r.id, equip: r.equipamento_nome ?? undefined
+          sub: r.equipamento_nome ?? descreverFrequencia(r.intervalo, r.unidade, r.dia_do_mes, prox), previsto: d !== prox, refId: r.id, equip: r.equipamento_nome ?? undefined
         })
       })
     })
@@ -236,14 +237,15 @@ export function Agenda() {
 
   function novaRotina(preset?: Partial<typeof formRotinaVazio>) {
     setFormRotina({ ...formRotinaVazio, proxima_data: hoje, ...preset })
-    setModalRotina(true)
+    setExcluindoRotina(false); setModalRotina(true)
   }
   function editarRotina(r: RotinaApiRow) {
     setFormRotina({
       id: r.id, titulo: r.titulo, tipo: r.tipo, equipamento_id: r.equipamento_id ?? '', intervalo: String(r.intervalo),
       unidade: r.unidade, dia_do_mes: r.dia_do_mes ? String(r.dia_do_mes) : '', proxima_data: soData(r.proxima_data), observacoes: r.observacoes ?? ''
     })
-    setModalRotina(true)
+    setItemAberto(null); setFormConcluir(formConcluirVazio)
+    setExcluindoRotina(false); setModalRotina(true)
   }
   async function salvarRotina() {
     if (!formRotina.titulo.trim()) return
@@ -263,7 +265,7 @@ export function Agenda() {
     } finally { setSalvando(false) }
   }
   async function excluirRotina(id: string) {
-    try { await api.del(`/api/agenda?recurso=rotinas&id=${id}`); setConfirmandoId(null); reloadRotinas() }
+    try { await api.del(`/api/agenda?recurso=rotinas&id=${id}`); setConfirmandoId(null); setModalRotina(false); setExcluindoRotina(false); setItemAberto(null); reloadRotinas() }
     catch (err) { alert('Não deu pra excluir.\n\nMotivo: ' + motivoErro(err)) }
   }
   async function criarPlano(equipamentoId: string) {
@@ -561,7 +563,7 @@ export function Agenda() {
                           <div className="flex-1 min-w-0">
                             <div className="text-[13.5px] font-semibold">{r.titulo}</div>
                             <div className="text-[11.5px] text-[var(--muted-foreground)] flex items-center gap-1.5 flex-wrap">
-                              <Repeat size={11} />{descreverFrequencia(r.intervalo, r.unidade, r.dia_do_mes)}
+                              <Repeat size={11} />{descreverFrequencia(r.intervalo, r.unidade, r.dia_do_mes, soData(r.proxima_data))}
                               <span>·</span>
                               {r.ultima_execucao ? <>última: {formatarDataBR(r.ultima_execucao)}</> : 'nunca feita'}
                             </div>
@@ -576,7 +578,7 @@ export function Agenda() {
                             <div className="flex items-center gap-1">
                               <button onClick={() => abrirConcluir(r)} className="text-xs font-semibold px-2.5 h-7 rounded-lg bg-[var(--accent)] text-[var(--primary)] flex items-center gap-1"><Check size={12} />Feito</button>
                               <button onClick={() => setHistoricoAberto(h => (h === r.id ? null : r.id))} title="Histórico" className="w-7 h-7 rounded flex items-center justify-center text-[var(--muted-foreground)] hover:bg-[var(--muted)]"><History size={13} /></button>
-                              <button onClick={() => editarRotina(r)} title="Editar" className="w-7 h-7 rounded flex items-center justify-center text-[var(--muted-foreground)] hover:bg-[var(--muted)]"><Pencil size={13} /></button>
+                              <button onClick={() => editarRotina(r)} title="Alterar frequência, data, nome..." className="text-xs font-semibold px-2.5 h-7 rounded-lg border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--primary)] flex items-center gap-1"><Pencil size={12} />Editar</button>
                               <button onClick={() => setConfirmandoId(r.id)} title="Excluir" className="w-7 h-7 rounded flex items-center justify-center text-[var(--muted-foreground)] hover:bg-red-50 hover:text-red-600"><Trash2 size={13} /></button>
                             </div>
                           )}
@@ -645,6 +647,15 @@ export function Agenda() {
             {itemAberto.previsto && (
               <div className="text-[12.5px] text-[var(--muted-foreground)] mt-3">Data prevista: a rotina se repete. Ela vira "de verdade" quando a anterior for marcada como feita.</div>
             )}
+            {itemAberto.origem === 'rotina' && (() => {
+              const r = rotinasApi.find(x => x.id === itemAberto.refId)
+              return r ? (
+                <div className="grid grid-cols-2 gap-2 mt-4">
+                  <Button variant="ghost" onClick={() => editarRotina(r)}><Pencil size={14} />Alterar rotina</Button>
+                  <Button variant="primary" onClick={() => abrirConcluir(r)}><Check size={14} />Já fiz</Button>
+                </div>
+              ) : null
+            })()}
             {itemAberto.origem === 'evento' && (
               <Button variant="primary" className="w-full mt-4" onClick={() => concluirEvento(itemAberto.refId!, !itemAberto.concluido)}>
                 <Check size={15} />{itemAberto.concluido ? 'Desmarcar como feito' : 'Marcar como feito'}
@@ -676,7 +687,19 @@ export function Agenda() {
 
       {/* ---- rotina ---- */}
       <Modal open={modalRotina} onClose={() => setModalRotina(false)} title={formRotina.id ? 'Editar rotina' : 'Nova rotina'}
-        footer={<><Button variant="ghost" onClick={() => setModalRotina(false)}>Cancelar</Button><Button variant="gradient" disabled={salvando || !formRotina.titulo.trim()} onClick={salvarRotina}><Plus size={15} />{salvando ? 'Salvando...' : 'Salvar'}</Button></>}>
+        footer={excluindoRotina ? (
+          <div className="flex items-center gap-3 w-full justify-end">
+            <span className="text-[13px] text-red-600 font-semibold mr-auto">Excluir a rotina e o histórico?</span>
+            <Button variant="ghost" onClick={() => setExcluindoRotina(false)}>Não</Button>
+            <Button variant="primary" className="!bg-red-600 whitespace-nowrap" onClick={() => excluirRotina(formRotina.id)}><Trash2 size={15} />Sim, excluir</Button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 w-full justify-end">
+            {formRotina.id && <button onClick={() => setExcluindoRotina(true)} className="mr-auto text-[13px] font-semibold text-red-600 flex items-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40"><Trash2 size={14} />Excluir rotina</button>}
+            <Button variant="ghost" onClick={() => setModalRotina(false)}>Cancelar</Button>
+            <Button variant="gradient" disabled={salvando || !formRotina.titulo.trim()} onClick={salvarRotina}><Check size={15} />{salvando ? 'Salvando...' : 'Salvar'}</Button>
+          </div>
+        )}>
         <Label>O que fazer</Label>
         <Input placeholder="Ex: Lubrificar eixos, contar o estoque..." value={formRotina.titulo} onChange={e => setFormRotina(f => ({ ...f, titulo: e.target.value }))} />
         <div className="grid grid-cols-2 gap-x-4">
@@ -709,6 +732,10 @@ export function Agenda() {
               <option value="">no mesmo dia em que fizer</option>
               {Array.from({ length: 31 }, (_, k) => k + 1).map(d => <option key={d} value={d}>sempre no dia {d}</option>)}
             </Select>
+          ) : formRotina.unidade === 'semanas' ? (
+            <Select value={String(diaDaSemana(formRotina.proxima_data || hoje))} onChange={e => setFormRotina(f => ({ ...f, proxima_data: proximoDiaDaSemana(hoje, Number(e.target.value)) }))}>
+              {NOMES_DIA_SEMANA.map((n, k) => <option key={k} value={k}>{k === 0 || k === 6 ? 'todo' : 'toda'} {n}</option>)}
+            </Select>
           ) : <div />}
         </div>
         <Label>Próxima vez</Label>
@@ -729,6 +756,10 @@ export function Agenda() {
           <>
             {formConcluir.rotina.equipamento_nome && <div className="text-[13px] text-[var(--muted-foreground)] -mt-1 mb-3 flex items-center gap-1.5"><Printer size={13} />{formConcluir.rotina.equipamento_nome}</div>}
             {formConcluir.rotina.observacoes && <div className="bg-[var(--muted)] rounded-lg px-3 py-2 text-[12.5px] mb-3">{formConcluir.rotina.observacoes}</div>}
+            <div className="flex items-center justify-between text-[12px] text-[var(--muted-foreground)] -mt-1 mb-2">
+              <span className="flex items-center gap-1"><Repeat size={12} />{descreverFrequencia(formConcluir.rotina.intervalo, formConcluir.rotina.unidade, formConcluir.rotina.dia_do_mes, soData(formConcluir.rotina.proxima_data))}</span>
+              <button onClick={() => editarRotina(formConcluir.rotina!)} className="font-semibold text-[var(--primary)] flex items-center gap-1 hover:underline"><Pencil size={12} />Alterar ou excluir rotina</button>
+            </div>
             <Label>Feito em</Label>
             <Input type="date" value={formConcluir.data} onChange={e => setFormConcluir(f => ({ ...f, data: e.target.value }))} />
             <Label>Observação (opcional)</Label>
