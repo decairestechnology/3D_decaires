@@ -39,8 +39,8 @@ interface ItemSalvo {
   canal?: string
   taxaVenda?: string
 }
-/** margem: você diz a %; unitario: diz quanto cobra por unidade; total: diz quanto cobra pela linha toda. */
-type PrecoModo = 'margem' | 'unitario' | 'total'
+/** margem: você diz o markup (% sobre o custo); margemReal: diz quanto do preço quer de lucro; unitario: diz quanto cobra por unidade; total: diz quanto cobra pela linha toda. */
+type PrecoModo = 'margem' | 'margemReal' | 'unitario' | 'total'
 
 function lerNumero(t: string): number {
   const limpo = String(t ?? '').trim().replace(/\s|R\$/g, '')
@@ -181,6 +181,7 @@ export function Orcamento() {
         const base = repassarTaxa ? l.margemEfetiva : (l.precoUnitario / l.custoUnitario - 1) * 100
         return { ...it, precoModo: novo, margem: String(Math.round(base * 10) / 10) }
       }
+      if (novo === 'margemReal') return { ...it, precoModo: novo, precoValor: l ? String(Math.round(l.margemRealPct * 10) / 10).replace('.', ',') : '' }
       if (novo === 'unitario') return { ...it, precoModo: novo, precoValor: l ? numParaCampo(l.precoUnitario) : '' }
       return { ...it, precoModo: novo, precoValor: l ? numParaCampo(l.precoLinha) : '' }
     }))
@@ -223,6 +224,13 @@ export function Orcamento() {
       let precoUnitario = repassarTaxa && taxaCanal > 0 ? r.precoUnitario / (1 - taxaCanal / 100) : r.precoUnitario
       if (it.precoModo === 'unitario' && Number.isFinite(valorDigitado)) precoUnitario = valorDigitado
       if (it.precoModo === 'total' && Number.isFinite(valorDigitado)) precoUnitario = valorDigitado / qtd
+      // Margem real desejada: preço = custo ÷ (1 − taxa do canal − margem). Acima de ~95% não tem preço possível.
+      let margemImpossivel = false
+      if (it.precoModo === 'margemReal' && Number.isFinite(valorDigitado)) {
+        const divisor = 1 - taxaCanal / 100 - valorDigitado / 100
+        if (divisor > 0.01) precoUnitario = r.custoTotal / divisor
+        else margemImpossivel = true
+      }
       /** Markup = quanto o que você RECEBE (preço menos a taxa do canal) está acima do custo. */
       const recebidoUnitario = precoUnitario * (1 - taxaCanal / 100)
       const margemEfetiva = r.custoTotal > 0 ? (recebidoUnitario / r.custoTotal - 1) * 100 : 0
@@ -245,6 +253,7 @@ export function Orcamento() {
         qtd,
         margemEfetiva,
         margemRealPct,
+        margemImpossivel,
         taxaLinha,
         lucroLinha: precoLinha - taxaLinha - r.custoTotal * qtd
       }
@@ -870,9 +879,10 @@ export function Orcamento() {
                 </div>
                 <div className="flex items-center justify-between gap-2 flex-wrap mb-1.5">
                   <span className="text-xs font-semibold text-[var(--muted-foreground)]">Como definir o preço</span>
-                  <div className="flex items-center gap-1 bg-[var(--muted)] rounded-lg p-1" role="group" aria-label="Como definir o preço">
+                  <div className="flex items-center gap-1 flex-wrap bg-[var(--muted)] rounded-lg p-1" role="group" aria-label="Como definir o preço">
                     {([
                       ['margem', 'Markup %'],
+                      ['margemReal', 'Margem %'],
                       ['unitario', 'Preço por unidade'],
                       ['total', 'Valor total']
                     ] as [PrecoModo, string][]).map(([m, rot]) => (
@@ -891,6 +901,16 @@ export function Orcamento() {
                   <>
                     <Label>Markup desta peça (% em cima do custo)</Label>
                     <Input value={it.margem} onChange={e => atualizarItem(it.id, 'margem', e.target.value)} />
+                  </>
+                ) : it.precoModo === 'margemReal' ? (
+                  <>
+                    <Label>Margem de lucro desta peça (% do preço de venda)</Label>
+                    <Input placeholder="Ex: 40" value={it.precoValor} onChange={e => atualizarItem(it.id, 'precoValor', e.target.value)} />
+                    {linha?.margemImpossivel && (
+                      <div className="text-[12px] text-red-600 -mt-2 mb-3">
+                        Margem + taxa do canal ({taxaCanal}%) passam de 100% — não existe preço que chegue nisso. Diminui a margem.
+                      </div>
+                    )}
                   </>
                 ) : (
                   <>
