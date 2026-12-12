@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Send, Plus, Trash2, Save, PackageCheck, Pencil, ChevronDown, Layers } from 'lucide-react'
+import { Send, Plus, Trash2, Save, PackageCheck, Pencil, ChevronDown, Layers, X } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
@@ -96,6 +96,10 @@ export function Orcamento() {
   const [confirmandoLimpeza, setConfirmandoLimpeza] = useState(false)
   const [juntando, setJuntando] = useState(false)
   const [confirmandoJuncao, setConfirmandoJuncao] = useState(false)
+  /** Modo "Unificar": aparecem caixinhas pra escolher quais orçamentos juntar. */
+  const [modoUnificar, setModoUnificar] = useState(false)
+  const [selecionados, setSelecionados] = useState<string[]>([])
+  const [clienteUnificado, setClienteUnificado] = useState('')
 
   const salvosFiltrados = useMemo(() => {
     if (!filtroCliente) return salvosApi
@@ -403,35 +407,88 @@ export function Orcamento() {
     }
   }
 
-  /**
-   * Junta todos os orçamentos em aberto de um cliente num só.
-   * Cria um novo com todos os itens somados e apaga os antigos.
-   */
-  async function juntarOrcamentosDoCliente() {
-    const emAberto = salvosApi.filter(o => o.cliente_id === filtroCliente && !o.convertido)
-    if (emAberto.length < 2) return
-    setJuntando(true)
-    try {
-      const todosItens = emAberto.flatMap(o => o.itens)
-      const total = emAberto.reduce((s, o) => s + Number(o.valor_total), 0)
-      const base = emAberto[0]
+  const selecionadosObjs = salvosApi.filter(o => selecionados.includes(o.id) && !o.convertido)
+  const totalSelecionado = selecionadosObjs.reduce((s, o) => s + Number(o.valor_total), 0)
+  const pecasSelecionadas = selecionadosObjs.reduce((s, o) => s + o.itens.length, 0)
+  /** Clientes diferentes entre os selecionados (sem contar os "sem cliente"). */
+  const clientesDaSelecao = Array.from(new Map(
+    selecionadosObjs.filter(o => o.cliente_id).map(o => [o.cliente_id as string, o.cliente_nome ?? 'Cliente'])
+  ).entries())
+  const precisaEscolherCliente = clientesDaSelecao.length > 1
+  const clienteFinal = precisaEscolherCliente ? clienteUnificado : (clientesDaSelecao[0]?.[0] ?? '')
 
+  function entrarModoUnificar() {
+    setModoUnificar(true)
+    setSelecionados([])
+    setClienteUnificado('')
+    setConfirmandoJuncao(false)
+    setConfirmandoId(null)
+  }
+  function sairModoUnificar() {
+    setModoUnificar(false)
+    setSelecionados([])
+    setClienteUnificado('')
+    setConfirmandoJuncao(false)
+  }
+  function alternarSelecao(id: string) {
+    setConfirmandoJuncao(false)
+    setSelecionados(sel => sel.includes(id) ? sel.filter(x => x !== id) : [...sel, id])
+  }
+  /** Clientes com 2+ orçamentos em aberto — atalho "juntar tudo de um cliente". */
+  const clientesComVarios = useMemo(() => {
+    const cont = new Map<string, { nome: string; qtd: number }>()
+    salvosApi.filter(o => !o.convertido && o.cliente_id).forEach(o => {
+      const atual = cont.get(o.cliente_id as string)
+      cont.set(o.cliente_id as string, { nome: o.cliente_nome ?? 'Cliente', qtd: (atual?.qtd ?? 0) + 1 })
+    })
+    return Array.from(cont.entries()).filter(([, v]) => v.qtd > 1).sort((a, b) => b[1].qtd - a[1].qtd)
+  }, [salvosApi])
+  function selecionarTodosDoCliente(clienteId: string) {
+    setConfirmandoJuncao(false)
+    setClienteUnificado(clienteId)
+    setSelecionados(salvosApi.filter(o => !o.convertido && o.cliente_id === clienteId).map(o => o.id))
+  }
+
+  function selecionarTodosVisiveis() {
+    setConfirmandoJuncao(false)
+    setSelecionados(salvosFiltrados.filter(o => !o.convertido).map(o => o.id))
+  }
+
+  /**
+   * Junta os orçamentos selecionados num só: cria um novo com todas as peças
+   * (cada uma mantém a própria margem) e só depois apaga os antigos.
+   */
+  async function unificarSelecionados() {
+    if (selecionadosObjs.length < 2) return
+    if (precisaEscolherCliente && !clienteUnificado) return
+    setJuntando(true)
+    // Do mais antigo pro mais novo, pra ordem das peças fazer sentido.
+    const ordenados = [...selecionadosObjs].sort((a, b) => a.criado_em.localeCompare(b.criado_em))
+    const todosItens = ordenados.flatMap(o => o.itens.map(it => ({ ...it, margem: it.margem ?? o.margem })))
+    const base = ordenados[0]
+    let criado = false
+    try {
       await api.post('/api/orcamentos', {
-        cliente_id: filtroCliente,
+        cliente_id: clienteFinal || null,
         itens: todosItens,
         margem: Number(base.margem) || 0,
         custo_energia_hora: Number(base.custo_energia_hora) || 0,
-        valor_total: total
+        valor_total: Math.round(totalSelecionado * 100) / 100
       })
-      for (const o of emAberto) {
+      criado = true
+      for (const o of ordenados) {
         await api.del(`/api/orcamentos?id=${o.id}`)
       }
-      setConfirmandoJuncao(false)
+      sairModoUnificar()
       reloadSalvos()
-      alert(`${emAberto.length} orçamentos juntados num só, com ${todosItens.length} itens.`)
+      alert(`${ordenados.length} orçamentos unificados num só: ${todosItens.length} peça(s), total ${formatMoney(totalSelecionado)}.`)
     } catch (err) {
-      console.error('[Juntar orçamentos] erro:', err)
-      alert('Não deu pra juntar. Confere o console (F12).')
+      console.error('[Unificar orçamentos] erro:', err)
+      const motivo = (err instanceof Error ? err.message : String(err)).slice(0, 200)
+      alert(criado
+        ? `O orçamento unificado foi criado, mas não deu pra apagar todos os antigos. Confere a lista e apaga os que sobraram.\n\nMotivo: ${motivo}`
+        : `Não deu pra unificar. Nada foi alterado.\n\nMotivo: ${motivo}`)
+      reloadSalvos()
     } finally {
       setJuntando(false)
     }
@@ -693,23 +750,12 @@ export function Orcamento() {
                   {clientesApi.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
                   <option value="__sem_cliente__">Sem cliente</option>
                 </Select>
-                {filtroCliente && filtroCliente !== '__sem_cliente__' &&
-                  salvosApi.filter(o => o.cliente_id === filtroCliente && !o.convertido).length > 1 && (
-                  confirmandoJuncao ? (
-                    <InlineAcao
-                      pergunta={`Juntar ${salvosApi.filter(o => o.cliente_id === filtroCliente && !o.convertido).length} orçamentos num só?`}
-                      textoConfirmar="Juntar"
-                      icone={<Layers size={12} />}
-                      onCancel={() => setConfirmandoJuncao(false)}
-                      onConfirm={juntarOrcamentosDoCliente}
-                    />
-                  ) : (
-                    <Button variant="ghost" onClick={() => setConfirmandoJuncao(true)} disabled={juntando}>
-                      <Layers size={14} />{juntando ? 'Juntando...' : `Juntar ${salvosApi.filter(o => o.cliente_id === filtroCliente && !o.convertido).length} em aberto`}
-                    </Button>
-                  )
+                {!modoUnificar && salvosApi.filter(o => !o.convertido).length > 1 && (
+                  <Button variant="ghost" onClick={entrarModoUnificar}>
+                    <Layers size={14} />Unificar
+                  </Button>
                 )}
-                {salvosApi.some(o => o.convertido) && (
+                {!modoUnificar && salvosApi.some(o => o.convertido) && (
                   confirmandoLimpeza ? (
                     <InlineConfirm onCancel={() => setConfirmandoLimpeza(false)} onConfirm={limparConvertidos} />
                   ) : (
@@ -721,6 +767,65 @@ export function Orcamento() {
               </div>
             )}
           </div>
+          {secaoAberta && modoUnificar && (
+            <div className="sticky top-2 z-10 mb-3 rounded-xl border border-[var(--primary)] bg-[var(--accent)] px-4 py-3 flex items-center gap-3 flex-wrap shadow-sm">
+              <Layers size={16} className="text-[var(--primary)] flex-shrink-0" />
+              <div className="flex-1 min-w-[200px]">
+                <div className="text-[13px] font-bold text-[var(--primary)]">
+                  {selecionadosObjs.length === 0 ? 'Marque os orçamentos que quer unificar'
+                    : selecionadosObjs.length === 1 ? '1 selecionado · marque pelo menos mais um'
+                      : `${selecionadosObjs.length} selecionados · ${pecasSelecionadas} peça(s) · ${formatMoney(totalSelecionado)}`}
+                </div>
+                <div className="text-[11px] text-[var(--muted-foreground)]">
+                  Vira um orçamento só, cada peça com a margem que já tinha. Os separados são apagados.
+                  {' '}
+                  <button onClick={selecionarTodosVisiveis} className="font-semibold text-[var(--primary)] underline underline-offset-2">
+                    marcar todos {filtroCliente ? 'deste filtro' : 'em aberto'}
+                  </button>
+                </div>
+                {clientesComVarios.length > 0 && (
+                  <div className="flex items-center gap-1.5 flex-wrap mt-2">
+                    <span className="text-[11px] font-semibold text-[var(--muted-foreground)]">Juntar tudo de:</span>
+                    {clientesComVarios.map(([id, c]) => (
+                      <button
+                        key={id}
+                        onClick={() => selecionarTodosDoCliente(id)}
+                        className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)] hover:text-[var(--primary)]"
+                      >
+                        {c.nome} ({c.qtd})
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {precisaEscolherCliente && (
+                <Select value={clienteUnificado} onChange={e => { setClienteUnificado(e.target.value); setConfirmandoJuncao(false) }} className="!mb-0 !w-auto min-w-[200px]">
+                  <option value="">Fica em nome de qual cliente?</option>
+                  {clientesDaSelecao.map(([id, nome]) => <option key={id} value={id}>{nome}</option>)}
+                </Select>
+              )}
+              {confirmandoJuncao ? (
+                <InlineAcao
+                  pergunta={`Unificar ${selecionadosObjs.length} em 1?`}
+                  textoConfirmar={juntando ? 'Unificando...' : 'Confirmar'}
+                  icone={<Layers size={12} />}
+                  onCancel={() => setConfirmandoJuncao(false)}
+                  onConfirm={unificarSelecionados}
+                />
+              ) : (
+                <div className="flex items-center gap-2">
+                  <Button variant="ghost" onClick={sairModoUnificar}><X size={14} />Cancelar</Button>
+                  <Button
+                    variant="primary"
+                    onClick={() => setConfirmandoJuncao(true)}
+                    disabled={juntando || selecionadosObjs.length < 2 || (precisaEscolherCliente && !clienteUnificado)}
+                  >
+                    <Layers size={14} />Unificar{selecionadosObjs.length >= 2 ? ` (${selecionadosObjs.length})` : ''}
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
           {secaoAberta && (
           <Card className="p-0">
             {salvosFiltrados.length === 0 ? (
@@ -729,8 +834,28 @@ export function Orcamento() {
             salvosFiltrados.map((o, i) => {
               const last = i === salvosFiltrados.length - 1
               const editando = editandoClienteDe === o.id
+              const marcado = modoUnificar && selecionados.includes(o.id)
+              const selecionavel = modoUnificar && !o.convertido
               return (
-                <div key={o.id} className={`flex items-center gap-3 px-4 py-3 ${!last ? 'border-b border-[var(--border)]' : ''}`}>
+                <div
+                  key={o.id}
+                  onClick={selecionavel ? () => alternarSelecao(o.id) : undefined}
+                  className={`flex items-center gap-3 px-4 py-3 ${!last ? 'border-b border-[var(--border)]' : ''}
+                    ${selecionavel ? 'cursor-pointer hover:bg-[var(--muted)]' : ''}
+                    ${marcado ? '!bg-[var(--accent)]' : ''}
+                    ${modoUnificar && o.convertido ? 'opacity-40' : ''}`}
+                >
+                  {modoUnificar && (
+                    <input
+                      type="checkbox"
+                      className="w-4 h-4 flex-shrink-0 accent-[var(--primary)]"
+                      checked={marcado}
+                      disabled={o.convertido}
+                      onClick={e => e.stopPropagation()}
+                      onChange={() => alternarSelecao(o.id)}
+                      aria-label="Selecionar orçamento"
+                    />
+                  )}
                   <div className="flex-1">
                     {editando ? (
                       <div className="flex items-center gap-2">
@@ -743,7 +868,7 @@ export function Orcamento() {
                       <>
                         <div className="text-[13.5px] font-bold flex items-center gap-2">
                           {o.cliente_nome ?? 'Sem cliente'}
-                          {!o.cliente_nome && !o.convertido && (
+                          {!o.cliente_nome && !o.convertido && !modoUnificar && (
                             <button onClick={() => abrirVincularCliente(o)} className="text-[11px] font-semibold text-[var(--primary)] underline underline-offset-2">
                               vincular cliente
                             </button>
@@ -769,7 +894,9 @@ export function Orcamento() {
                   ) : (
                     <>
                       <div className="text-sm font-bold">{formatMoney(Number(o.valor_total))}</div>
-                      {confirmandoId === o.id ? (
+                      {modoUnificar ? (
+                        o.convertido ? <Badge color="green">Virou pedido</Badge> : null
+                      ) : confirmandoId === o.id ? (
                         <InlineConfirm onCancel={() => setConfirmandoId(null)} onConfirm={() => excluirSalvo(o.id)} />
                       ) : o.convertido ? (
                         <div className="flex items-center gap-2">
