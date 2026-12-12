@@ -9,7 +9,7 @@ import { formatMoney } from '@/components/ui/Money'
 import { EstadoVazio } from '@/components/ui/EstadoVazio'
 import { useApi } from '@/lib/useApi'
 import { api } from '@/lib/api'
-import { carregarPreferencias } from '@/lib/settings'
+import { carregarPreferencias, desgastePorHora, numeroBR } from '@/lib/settings'
 import { calcularCusto } from '@/lib/custo'
 
 interface MaterialPadrao { material_id: string; peso_g: number }
@@ -52,6 +52,14 @@ export function Catalogo() {
   const { data: materiaisApi } = useApi<MaterialApiRow[]>('/api/materiais', [])
   const { data: pedidosApi } = useApi<PedidoApiRow[]>('/api/pedidos', [])
   const { data: extrasApi } = useApi<ExtraApiRow[]>('/api/custos?tipo=extras', [])
+  const { data: equipApi } = useApi<{ tipo: string; valor?: string | null; vida_util_anos?: number | null }[]>('/api/equipamentos', [])
+  /** Desgaste médio das impressoras (R$/h) — mesmo critério do Orçamento sem impressora escolhida. */
+  const desgasteMedio = (() => {
+    const horasAno = numeroBR(carregarPreferencias().horasImpressaoAno)
+    const v = equipApi.filter(e => e.tipo === 'impressora')
+      .map(e => desgastePorHora(numeroBR(e.valor), Number(e.vida_util_anos) || 0, horasAno)).filter(x => x > 0)
+    return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0
+  })()
   const extrasCalc = extrasApi.map(e => ({ id: e.id, custoUnitario: Number(e.quantidade) > 0 ? Number(e.custo_total) / Number(e.quantidade) : 0 }))
   const [modalOpen, setModalOpen] = useState(false)
   const [salvando, setSalvando] = useState(false)
@@ -122,7 +130,8 @@ export function Catalogo() {
       materiais: materiaisApi.map(m => ({ id: m.id, precoKg: Number(m.preco_kg) })),
       extras: extrasCalc,
       margem: prefs.margemPadrao,
-      tarifaKwh: prefs.tarifaKwh
+      tarifaKwh: prefs.tarifaKwh,
+      desgasteHora: desgasteMedio
     })
     setCustoCalculado(r.custoTotal)
     return r.precoUnitario > 0 ? r.precoUnitario : null
@@ -529,7 +538,7 @@ export function Catalogo() {
           </div>
         )}
         {materiaisLinhas.some(l => l.material_id) ? (
-          <div className="text-[11px] text-[var(--muted-foreground)] -mt-2 mb-3">Calculado com sua margem e custo de energia padrão (Configurações) — pode ajustar na mão.</div>
+          <div className="text-[11px] text-[var(--muted-foreground)] -mt-2 mb-3">Calculado com seu lucro sobre o custo e custo de energia padrão (Configurações) — pode ajustar na mão.</div>
         ) : (
           <div className="text-[11px] text-amber-600 -mt-2 mb-3">Escolhe um material acima pra calcular o preço sugerido automaticamente.</div>
         )}
