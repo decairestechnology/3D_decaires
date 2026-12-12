@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Send, Plus, Trash2, Save, PackageCheck, Pencil, ChevronDown, Layers, X } from 'lucide-react'
+import { Send, Plus, Trash2, Save, PackageCheck, Pencil, ChevronDown, Layers, X, Copy } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
@@ -100,6 +100,8 @@ export function Orcamento() {
   const [modoUnificar, setModoUnificar] = useState(false)
   const [selecionados, setSelecionados] = useState<string[]>([])
   const [clienteUnificado, setClienteUnificado] = useState('')
+  const [manterOriginais, setManterOriginais] = useState(false)
+  const [duplicandoId, setDuplicandoId] = useState<string | null>(null)
 
   const salvosFiltrados = useMemo(() => {
     if (!filtroCliente) return salvosApi
@@ -426,6 +428,7 @@ export function Orcamento() {
   }
   function sairModoUnificar() {
     setModoUnificar(false)
+    setManterOriginais(false)
     setSelecionados([])
     setClienteUnificado('')
     setConfirmandoJuncao(false)
@@ -476,12 +479,16 @@ export function Orcamento() {
         valor_total: Math.round(totalSelecionado * 100) / 100
       })
       criado = true
-      for (const o of ordenados) {
-        await api.del(`/api/orcamentos?id=${o.id}`)
+      const manter = manterOriginais
+      if (!manter) {
+        for (const o of ordenados) {
+          await api.del(`/api/orcamentos?id=${o.id}`)
+        }
       }
       sairModoUnificar()
       reloadSalvos()
-      alert(`${ordenados.length} orçamentos unificados num só: ${todosItens.length} peça(s), total ${formatMoney(totalSelecionado)}.`)
+      alert(`${ordenados.length} orçamentos unificados num só: ${todosItens.length} peça(s), total ${formatMoney(totalSelecionado)}.`
+        + (manter ? '\n\nOs originais foram mantidos na lista.' : ''))
     } catch (err) {
       console.error('[Unificar orçamentos] erro:', err)
       const motivo = (err instanceof Error ? err.message : String(err)).slice(0, 200)
@@ -491,6 +498,26 @@ export function Orcamento() {
       reloadSalvos()
     } finally {
       setJuntando(false)
+    }
+  }
+
+  /** Cria uma cópia do orçamento (mesmo cliente, mesmas peças e margens), com a data de hoje. */
+  async function duplicarOrcamento(o: OrcamentoSalvoApiRow) {
+    setDuplicandoId(o.id)
+    try {
+      await api.post('/api/orcamentos', {
+        cliente_id: o.cliente_id ?? null,
+        itens: o.itens.map(it => ({ ...it, margem: it.margem ?? o.margem })),
+        margem: Number(o.margem) || 0,
+        custo_energia_hora: Number(o.custo_energia_hora) || 0,
+        valor_total: Number(o.valor_total) || 0
+      })
+      reloadSalvos()
+    } catch (err) {
+      console.error('[Duplicar orçamento] erro:', err)
+      alert('Não deu pra duplicar.\n\nMotivo: ' + (err instanceof Error ? err.message : String(err)).slice(0, 200))
+    } finally {
+      setDuplicandoId(null)
     }
   }
 
@@ -777,12 +804,22 @@ export function Orcamento() {
                       : `${selecionadosObjs.length} selecionados · ${pecasSelecionadas} peça(s) · ${formatMoney(totalSelecionado)}`}
                 </div>
                 <div className="text-[11px] text-[var(--muted-foreground)]">
-                  Vira um orçamento só, cada peça com a margem que já tinha. Os separados são apagados.
+                  Vira um orçamento só, cada peça com a margem que já tinha.
+                  {manterOriginais ? ' Os originais continuam na lista.' : ' Os separados são apagados.'}
                   {' '}
                   <button onClick={selecionarTodosVisiveis} className="font-semibold text-[var(--primary)] underline underline-offset-2">
                     marcar todos {filtroCliente ? 'deste filtro' : 'em aberto'}
                   </button>
                 </div>
+                <label className="inline-flex items-center gap-1.5 mt-2 text-[12px] font-semibold cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    className="w-3.5 h-3.5 accent-[var(--primary)]"
+                    checked={manterOriginais}
+                    onChange={e => { setManterOriginais(e.target.checked); setConfirmandoJuncao(false) }}
+                  />
+                  Manter os orçamentos originais
+                </label>
                 {clientesComVarios.length > 0 && (
                   <div className="flex items-center gap-1.5 flex-wrap mt-2">
                     <span className="text-[11px] font-semibold text-[var(--muted-foreground)]">Juntar tudo de:</span>
@@ -806,7 +843,7 @@ export function Orcamento() {
               )}
               {confirmandoJuncao ? (
                 <InlineAcao
-                  pergunta={`Unificar ${selecionadosObjs.length} em 1?`}
+                  pergunta={manterOriginais ? `Criar 1 com os ${selecionadosObjs.length} (mantendo os originais)?` : `Unificar ${selecionadosObjs.length} em 1?`}
                   textoConfirmar={juntando ? 'Unificando...' : 'Confirmar'}
                   icone={<Layers size={12} />}
                   onCancel={() => setConfirmandoJuncao(false)}
@@ -901,6 +938,9 @@ export function Orcamento() {
                       ) : o.convertido ? (
                         <div className="flex items-center gap-2">
                           <Badge color="green">Virou pedido</Badge>
+                          <button onClick={() => duplicarOrcamento(o)} disabled={duplicandoId === o.id} title="Duplicar orçamento" className="w-7 h-7 rounded flex items-center justify-center text-[var(--muted-foreground)] hover:bg-[var(--muted)] disabled:opacity-40">
+                            <Copy size={13} />
+                          </button>
                           <button onClick={() => gerarPdfDeSalvo(o)} title="Gerar PDF" className="w-7 h-7 rounded flex items-center justify-center text-[var(--muted-foreground)] hover:bg-[var(--muted)]">
                             <Send size={13} />
                           </button>
@@ -912,6 +952,9 @@ export function Orcamento() {
                           </Button>
                           <button onClick={() => gerarPdfDeSalvo(o)} title="Gerar PDF" className="w-7 h-7 rounded flex items-center justify-center text-[var(--muted-foreground)] hover:bg-[var(--muted)]">
                             <Send size={13} />
+                          </button>
+                          <button onClick={() => duplicarOrcamento(o)} disabled={duplicandoId === o.id} title="Duplicar orçamento" className="w-7 h-7 rounded flex items-center justify-center text-[var(--muted-foreground)] hover:bg-[var(--muted)] disabled:opacity-40">
+                            <Copy size={13} />
                           </button>
                           <button onClick={() => editarOrcamentoSalvo(o)} title="Editar" className="w-7 h-7 rounded flex items-center justify-center text-[var(--muted-foreground)] hover:bg-[var(--muted)]">
                             <Pencil size={13} />
