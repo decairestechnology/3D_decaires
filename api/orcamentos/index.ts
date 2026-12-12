@@ -20,7 +20,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method === 'GET') {
     const orcamentos = await sql`
       SELECT o.id, o.cliente_id, c.nome as cliente_nome, o.itens, o.margem,
-        o.custo_energia_hora, o.valor_total, o.convertido, o.criado_em
+        o.custo_energia_hora, o.valor_total, o.convertido, o.criado_em,
+        o.observacoes, COALESCE(o.modo, 'soma') AS modo
       FROM orcamentos_salvos o
       LEFT JOIN clientes c ON c.id = o.cliente_id
       ORDER BY o.criado_em DESC
@@ -29,17 +30,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   if (req.method === 'POST') {
-    const { cliente_id, itens, margem, custo_energia_hora, valor_total } = req.body
+    const { cliente_id, itens, margem, custo_energia_hora, valor_total, observacoes } = req.body
+    const modo = req.body.modo === 'opcoes' ? 'opcoes' : 'soma'
+    const obs = typeof observacoes === 'string' && observacoes.trim() ? observacoes.trim() : null
     const [novo] = await sql`
-      INSERT INTO orcamentos_salvos (cliente_id, itens, margem, custo_energia_hora, valor_total)
-      VALUES (${cliente_id ?? null}, ${JSON.stringify(itens)}, ${margem}, ${custo_energia_hora}, ${valor_total})
+      INSERT INTO orcamentos_salvos (cliente_id, itens, margem, custo_energia_hora, valor_total, observacoes, modo)
+      VALUES (${cliente_id ?? null}, ${JSON.stringify(itens)}, ${margem}, ${custo_energia_hora}, ${valor_total}, ${obs}, ${modo})
       RETURNING *
     `
     return res.status(201).json(novo)
   }
 
   if (req.method === 'PATCH' && id) {
-    const { convertido, cliente_id, itens, margem, custo_energia_hora, valor_total } = req.body
+    const { convertido, cliente_id, itens, margem, custo_energia_hora, valor_total, observacoes } = req.body
+    const modo = req.body.modo === 'opcoes' || req.body.modo === 'soma' ? req.body.modo : null
+    const mexeObs = observacoes !== undefined
+    const obs = typeof observacoes === 'string' && observacoes.trim() ? observacoes.trim() : null
     const [atualizado] = await sql`
       UPDATE orcamentos_salvos SET
         convertido = COALESCE(${convertido}, convertido),
@@ -47,7 +53,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         itens = COALESCE(${itens ? JSON.stringify(itens) : null}, itens),
         margem = COALESCE(${margem}, margem),
         custo_energia_hora = COALESCE(${custo_energia_hora}, custo_energia_hora),
-        valor_total = COALESCE(${valor_total}, valor_total)
+        valor_total = COALESCE(${valor_total}, valor_total),
+        observacoes = CASE WHEN ${mexeObs} THEN ${obs} ELSE observacoes END,
+        modo = COALESCE(${modo}, modo)
       WHERE id = ${id} RETURNING *
     `
     if (!atualizado) return res.status(404).json({ error: 'Orçamento não encontrado' })
