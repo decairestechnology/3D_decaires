@@ -10,9 +10,18 @@ export interface LancDemo {
   status: 'pago' | 'pendente'
   vencimento: string
   descricao: string
+  /** Pedido que gerou o lançamento (receitas automáticas), se houver. */
+  pedidoId?: string | null
 }
 export interface MovDemo { tipo: 'aplicacao' | 'resgate' | 'rendimento'; valor: number; data: string; afeta_caixa: boolean }
-export interface PedidoDemo { status: string; valor: number; valor_pago: number; status_pagamento?: string | null }
+export interface PedidoDemo { id?: string; status: string; valor: number; valor_pago: number; status_pagamento?: string | null }
+
+/** Quanto o cliente já pagou (mesma regra do servidor e do "A receber"). */
+function recebidoDe(p: PedidoDemo): number {
+  if (p.status_pagamento === 'pago') return p.valor
+  if (p.status_pagamento === 'parcial') return Math.min(Math.max(p.valor_pago, 0), p.valor)
+  return 0
+}
 export interface EquipDemo { nome: string; valor: number; aquisicao: string | null; vida_util_anos: number }
 export interface MaterialDemo { estoque_g: number; preco_kg: number }
 export interface ProdutoProntoDemo { quantidade: number; custo_unitario: number }
@@ -211,18 +220,19 @@ export function montarBalanco(p: {
 }): Balanco {
   const caixaSistema = saldoCaixaAte(p.lancamentos, p.movimentos, p.hoje)
 
-  // Pedido entregue lança a receita cheia no Financeiro como se já tivesse entrado.
-  // O que o cliente ainda não pagou não está no caixa: vira "a receber".
-  const entreguesNaoPagos = soma(p.pedidos
-    .filter(x => x.status === 'entregue' && x.status_pagamento !== 'pago')
-    .map(x => Math.max(x.valor - x.valor_pago, 0)))
-  // Sinal recebido de pedido ainda não entregue: está no caixa, mas é uma dívida com o cliente.
-  const adiantamentos = soma(p.pedidos
-    .filter(x => x.status !== 'entregue' && x.status !== 'orcamento' && x.valor_pago > 0)
-    .map(x => Math.min(x.valor_pago, x.valor || x.valor_pago)))
+  // O caixa de verdade tem, de cada pedido, o que o cliente pagou. Pedidos antigos
+  // entraram no Financeiro pela entrega (cheios, pagos ou não): aqui a diferença
+  // entre o pago e o lançado é corrigida, pedido a pedido.
+  const lancadoDoPedido = (id?: string) => (id
+    ? soma(p.lancamentos.filter(l => l.pedidoId === id && l.tipo === 'receita' && l.status === 'pago' && l.data <= p.hoje).map(l => l.valor))
+    : 0)
+  const ajuste = soma(p.pedidos.filter(x => x.id).map(x => recebidoDe(x) - lancadoDoPedido(x.id)))
+  // Entregue e não pago = o cliente deve. Pago antes de entregar = sinal, uma dívida com o cliente.
+  const entreguesNaoPagos = soma(p.pedidos.filter(x => x.status === 'entregue').map(x => Math.max(x.valor - recebidoDe(x), 0)))
+  const adiantamentos = soma(p.pedidos.filter(x => x.status !== 'entregue' && x.status !== 'orcamento').map(recebidoDe))
   const receitasPendentes = soma(p.lancamentos.filter(l => l.status === 'pendente' && l.tipo === 'receita').map(l => l.valor))
 
-  const caixa = caixaSistema - entreguesNaoPagos + adiantamentos
+  const caixa = caixaSistema + ajuste
   const aplicacoes = soma(p.movimentos.filter(m => m.data <= p.hoje).map(m => (m.tipo === 'resgate' ? -m.valor : m.valor)))
   const receber = entreguesNaoPagos + receitasPendentes
   const estoqueMp = soma(p.materiais.map(m => (Math.max(m.estoque_g, 0) / 1000) * m.preco_kg))
