@@ -201,9 +201,16 @@ async function concluir(req: VercelRequest, res: VercelResponse) {
   // A próxima conta a partir do dia em que foi feita. Com dia fixo do mês (DAS todo dia 20),
   // fazer adiantado conta como a deste mês: a próxima vai pro mês seguinte.
   // (mesma regra de proximaAposConcluir em src/lib/agenda.ts)
+  // Semanal fica presa no dia da semana (todo domingo), mesmo feita com atraso.
   const atual = isoData(r.proxima_data) ?? data
-  const base = r.unidade === 'meses' && r.dia_do_mes && atual > data ? atual : data
-  const proxima = proximaData(base, Number(r.intervalo), r.unidade, r.dia_do_mes)
+  let proxima: string
+  if (r.unidade === 'semanas') {
+    proxima = atual
+    while (proxima <= data) proxima = somarDias(proxima, Math.max(1, Number(r.intervalo) || 1) * 7)
+  } else {
+    const base = r.unidade === 'meses' && r.dia_do_mes && atual > data ? atual : data
+    proxima = proximaData(base, Number(r.intervalo), r.unidade, r.dia_do_mes)
+  }
   const [atualizada] = await sql`
     UPDATE rotinas SET ultima_execucao = ${data}, proxima_data = ${proxima} WHERE id = ${r.id} RETURNING *
   `
