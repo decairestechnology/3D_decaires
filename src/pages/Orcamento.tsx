@@ -738,7 +738,7 @@ export function Orcamento() {
               </label>
             )}
           </div>
-          <div><Label>Lucro sobre o custo — padrão (%)</Label><Input value={margem} onChange={e => setMargem(e.target.value)} /></div>
+          <div><Label>Markup padrão pra novas peças (%)</Label><Input value={margem} onChange={e => setMargem(e.target.value)} /></div>
           <div><Label>Tarifa energia (R$/kWh)</Label><Input value={tarifaKwh} onChange={e => setTarifaKwh(e.target.value)} /></div>
         </div>
       </Card>
@@ -872,7 +872,7 @@ export function Orcamento() {
                   <span className="text-xs font-semibold text-[var(--muted-foreground)]">Como definir o preço</span>
                   <div className="flex items-center gap-1 bg-[var(--muted)] rounded-lg p-1" role="group" aria-label="Como definir o preço">
                     {([
-                      ['margem', '% sobre o custo'],
+                      ['margem', 'Markup %'],
                       ['unitario', 'Preço por unidade'],
                       ['total', 'Valor total']
                     ] as [PrecoModo, string][]).map(([m, rot]) => (
@@ -889,7 +889,7 @@ export function Orcamento() {
                 </div>
                 {it.precoModo === 'margem' ? (
                   <>
-                    <Label>Lucro sobre o custo desta peça (%)</Label>
+                    <Label>Markup desta peça (% em cima do custo)</Label>
                     <Input value={it.margem} onChange={e => atualizarItem(it.id, 'margem', e.target.value)} />
                   </>
                 ) : (
@@ -905,8 +905,8 @@ export function Orcamento() {
                       <span>Total da peça: <b>{formatMoney(linha.precoLinha)}</b></span>
                     </div>
                     <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1">
-                      <span title="Quanto você ganha em cima do custo (já sem a taxa do canal)">Lucro sobre o custo: <b>{pct(linha.margemEfetiva)}</b></span>
-                      <span title="Quanto do preço de venda vira lucro no seu bolso">Margem real (do preço): <b className={linha.margemRealPct < 0 ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-400'}>{pct(linha.margemRealPct)}</b></span>
+                      <span title="Quanto o que você recebe (já sem a taxa do canal) está acima do custo">Markup: <b>{pct(linha.margemEfetiva)}</b></span>
+                      <span title="Quanto do preço de venda vira lucro no seu bolso">Margem real: <b className={linha.margemRealPct < 0 ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-400'}>{pct(linha.margemRealPct)}</b></span>
                       {linha.taxaLinha > 0 && <span>Taxa {canal?.nome.split(' (')[0]}: <b className="text-amber-700 dark:text-amber-400">−{formatMoney(linha.taxaLinha)}</b></span>}
                       <span>Lucro líquido: <b className={linha.lucroLinha < 0 ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-400'}>{formatMoney(linha.lucroLinha)}</b></span>
                     </div>
