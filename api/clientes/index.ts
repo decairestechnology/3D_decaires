@@ -19,7 +19,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   if (req.method === 'GET') {
     const clientes = await sql`
-      SELECT c.id, c.nome, c.contato, c.email, c.endereco, c.observacoes,
+      SELECT c.id, c.nome, c.contato, c.email, c.endereco, c.observacoes, c.criado_em,
         COUNT(p.id)::int as pedidos,
         COALESCE(SUM(p.valor), 0) as total_gasto
       FROM clientes c
