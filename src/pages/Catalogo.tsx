@@ -538,7 +538,7 @@ export function Catalogo() {
           </div>
         )}
         {materiaisLinhas.some(l => l.material_id) ? (
-          <div className="text-[11px] text-[var(--muted-foreground)] -mt-2 mb-3">Calculado com seu lucro sobre o custo e custo de energia padrão (Configurações) — pode ajustar na mão.</div>
+          <div className="text-[11px] text-[var(--muted-foreground)] -mt-2 mb-3">Calculado com seu markup e custo de energia padrão (Configurações) — pode ajustar na mão.</div>
         ) : (
           <div className="text-[11px] text-amber-600 -mt-2 mb-3">Escolhe um material acima pra calcular o preço sugerido automaticamente.</div>
         )}
