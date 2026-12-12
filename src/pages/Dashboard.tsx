@@ -42,9 +42,7 @@ function situacaoPrazo(prazoISO: string): { color: 'red' | 'amber' | 'cyan'; lab
 export function Dashboard() {
   const navigate = useNavigate()
   const { data, loading, error } = useApi<PedidoApiRow[]>('/api/pedidos', [])
-  // Busca também os pendentes, pra o "A receber" somar igual ao do Financeiro.
-  const { data: lancTodos } = useApi<LancamentoApiRow[]>('/api/lancamentos?todos=1', [])
-  const lancData = lancTodos.filter(l => (l.status ?? 'pago') === 'pago')
+  const { data: lancData } = useApi<LancamentoApiRow[]>('/api/lancamentos', [])
   const { data: matData } = useApi<MaterialApiRow[]>('/api/materiais', [])
   const { data: equipData } = useApi<EquipamentoApiRow[]>('/api/equipamentos', [])
 
@@ -64,9 +62,8 @@ export function Dashboard() {
   const lucro = faturamento - despesas
   const margem = faturamento > 0 ? Math.round((lucro / faturamento) * 100) : 0
 
-  // Mesmo cálculo do Financeiro (src/lib/financeiro.ts), pra os dois sempre baterem.
-  const receitasPendentes = lancTodos.filter(l => l.status === 'pendente' && l.tipo === 'receita').reduce((s, l) => s + Number(l.valor), 0)
-  const aReceber = calcularAReceber(usandoMock ? [] : data, receitasPendentes).total
+  // Mesmo cálculo do Financeiro (src/lib/financeiro.ts): só pedidos fechados.
+  const aReceber = calcularAReceber(usandoMock ? [] : data).total
 
   const materiaisBaixos = matData.filter(m => {
     // Alerta em gramas manda quando definido; senão cai no padrão de 25% do rolo.
