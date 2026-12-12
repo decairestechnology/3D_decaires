@@ -24,6 +24,8 @@ export interface Preferencias {
   canalPadrao: string
   /** Se true, no modo markup o preço já sobe pra cobrir a taxa do canal */
   repassarTaxa: boolean
+  /** Limite anual de faturamento do MEI (R$) — muda por lei, por isso é editável */
+  limiteMei: string
   /** @deprecated Campo antigo (R$/hora). Mantido só pra migrar quem já tinha valor salvo. */
   custoEnergiaPadrao?: string
 }
@@ -45,7 +47,8 @@ const padrao: Preferencias = {
     { id: 'ml', nome: 'Mercado Livre', percentual: '16' }
   ],
   canalPadrao: 'direto',
-  repassarTaxa: true
+  repassarTaxa: true,
+  limiteMei: '81000'
 }
 
 export function carregarPreferencias(): Preferencias {
