@@ -4,10 +4,10 @@ import { useApi } from '@/lib/useApi'
 import { api } from '@/lib/api'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
-import { Label, Input } from '@/components/ui/Input'
+import { Label, Input, Select } from '@/components/ui/Input'
 import { useTheme } from '@/context/ThemeContext'
 import { useValuesVisibility } from '@/context/ValuesVisibilityContext'
-import { carregarPreferencias, salvarPreferencias } from '@/lib/settings'
+import { carregarPreferencias, salvarPreferencias, numeroBR } from '@/lib/settings'
 import { CardCategorias } from '@/pages/financeiro/CardCategorias'
 
 interface TipoCodigoRow { id: string; prefixo: string; descricao: string }
@@ -124,8 +124,15 @@ export function Configuracoes() {
 
       <Card className="mt-4 flex-1 min-w-[300px] max-w-[420px] order-1">
         <div className="text-xs font-bold text-[var(--muted-foreground)] mb-3">PADRÕES DO ORÇAMENTO</div>
-        <Label>Margem de lucro padrão (%)</Label>
+        <Label>Lucro sobre o custo — padrão (%)</Label>
         <Input value={prefs.margemPadrao} onChange={e => setPrefs(p => ({ ...p, margemPadrao: e.target.value }))} />
+        <div className="text-[11px] text-[var(--muted-foreground)] -mt-2 mb-3">
+          Quanto você ganha em cima do que gastou. 100% = vende pelo dobro do custo (custou R$ 10, vende por R$ 20). É o mesmo cálculo que o sistema sempre usou.
+          {(() => {
+            const m = numeroBR(prefs.margemPadrao)
+            return m > -100 ? <> Com {prefs.margemPadrao}% sobre o custo, do preço de venda sobra <b>{(Math.round((m / (100 + m)) * 1000) / 10).toLocaleString('pt-BR')}%</b> de lucro (margem real).</> : null
+          })()}
+        </div>
         <Label>Tarifa de energia (R$/kWh)</Label>
         <Input placeholder="0,90" value={prefs.tarifaKwh} onChange={e => setPrefs(p => ({ ...p, tarifaKwh: e.target.value }))} />
         <div className="text-[11px] text-[var(--muted-foreground)] -mt-2 mb-3">
@@ -141,10 +148,74 @@ export function Configuracoes() {
         <div className="text-[11px] text-[var(--muted-foreground)] -mt-2 mb-3">
           Quanto vale seu tempo de acabamento, montagem e embalagem. Deixa 0 se não quiser contar.
         </div>
+        <Label>Perdas com falhas de impressão (%)</Label>
+        <Input placeholder="5" value={prefs.percentualFalhas} onChange={e => setPrefs(p => ({ ...p, percentualFalhas: e.target.value }))} />
+        <div className="text-[11px] text-[var(--muted-foreground)] -mt-2 mb-3">
+          A cada 100 impressões, quantas dão errado e vão pro lixo. Soma essa % no filamento e na energia de cada peça. Entre 5% e 10% é o comum.
+        </div>
+        <Label>Horas de impressão por ano, por impressora</Label>
+        <Input placeholder="1500" value={prefs.horasImpressaoAno} onChange={e => setPrefs(p => ({ ...p, horasImpressaoAno: e.target.value }))} />
+        <div className="text-[11px] text-[var(--muted-foreground)] -mt-2 mb-3">
+          Base do desgaste: valor da impressora ÷ (vida útil × essas horas). Os valores e a vida útil vêm do Maquinário.
+          {' '}1.500 h ≈ 4 horas por dia.
+        </div>
         <Label>Reserva pra manutenção (%)</Label>
         <Input placeholder="0" value={prefs.percentualManutencao} onChange={e => setPrefs(p => ({ ...p, percentualManutencao: e.target.value }))} />
         <div className="text-[11px] text-[var(--muted-foreground)] -mt-2 mb-3">
           Percentual do custo de produção guardado pra bico, correia, peça de reposição. Ex: 5%.
+        </div>
+        <div className="border-t border-[var(--border)] pt-3 mt-1">
+          <div className="text-xs font-bold text-[var(--muted-foreground)] mb-1">TAXAS POR CANAL DE VENDA</div>
+          <div className="text-[11px] text-[var(--muted-foreground)] mb-2.5">
+            Quanto cada canal desconta do preço (maquininha, comissão de marketplace). Confere as taxas atuais no seu contrato ou no painel de cada um — mudam com frequência.
+          </div>
+          {prefs.canaisVenda.map((c, i) => (
+            <div key={c.id} className="grid grid-cols-[1fr_70px_28px] gap-1.5 items-center mb-1.5">
+              <input
+                value={c.nome}
+                onChange={e => setPrefs(p => ({ ...p, canaisVenda: p.canaisVenda.map((x, j) => j === i ? { ...x, nome: e.target.value } : x) }))}
+                className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--muted)] text-[13px]"
+              />
+              <div className="relative">
+                <input
+                  value={c.percentual}
+                  onChange={e => setPrefs(p => ({ ...p, canaisVenda: p.canaisVenda.map((x, j) => j === i ? { ...x, percentual: e.target.value } : x) }))}
+                  className="w-full pl-2.5 pr-6 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--muted)] text-[13px] text-right"
+                />
+                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-[var(--muted-foreground)]">%</span>
+              </div>
+              {prefs.canaisVenda.length > 1 ? (
+                <button
+                  onClick={() => setPrefs(p => ({
+                    ...p,
+                    canaisVenda: p.canaisVenda.filter((_, j) => j !== i),
+                    canalPadrao: p.canalPadrao === c.id ? (p.canaisVenda.find((_, j) => j !== i)?.id ?? '') : p.canalPadrao
+                  }))}
+                  title="Remover canal"
+                  className="w-7 h-7 rounded flex items-center justify-center text-[var(--muted-foreground)] hover:bg-red-50 hover:text-red-600"
+                >
+                  <Trash2 size={13} />
+                </button>
+              ) : <span />}
+            </div>
+          ))}
+          <button
+            onClick={() => setPrefs(p => ({ ...p, canaisVenda: [...p.canaisVenda, { id: `canal_${Date.now().toString(36)}`, nome: 'Novo canal', percentual: '0' }] }))}
+            className="text-xs font-semibold text-[var(--primary)] flex items-center gap-1 mt-1 mb-3"
+          >
+            <Plus size={12} />Adicionar canal
+          </button>
+          <Label>Canal que já vem selecionado no orçamento</Label>
+          <Select value={prefs.canalPadrao} onChange={e => setPrefs(p => ({ ...p, canalPadrao: e.target.value }))}>
+            {prefs.canaisVenda.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
+          </Select>
+          <label className="flex items-start gap-2 text-[13px] cursor-pointer mb-3">
+            <input type="checkbox" className="w-4 h-4 mt-0.5 accent-[var(--primary)]" checked={prefs.repassarTaxa} onChange={e => setPrefs(p => ({ ...p, repassarTaxa: e.target.checked }))} />
+            <span>
+              Repassar a taxa no preço
+              <span className="block text-[11px] text-[var(--muted-foreground)]">O preço sobe o suficiente pra taxa não comer seu lucro (quando você define o preço pelo %).</span>
+            </span>
+          </label>
         </div>
         <Button variant="primary" onClick={handleSalvar}>
           {salvo ? <><Check size={15} />Salvo!</> : 'Salvar'}
