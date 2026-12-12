@@ -44,10 +44,17 @@ export function proximaData(aPartirDe: string, intervalo: number, unidade: Unida
 /**
  * Próxima data depois de marcar a rotina como feita.
  * Rotina com dia fixo do mês (DAS todo dia 20): fazer adiantado (dia 18) conta como a deste mês,
- * então a próxima vai pro mês seguinte. As demais contam a partir do dia em que foi feita.
+ * então a próxima vai pro mês seguinte. Semanal mantém o dia da semana.
+ * As de dias contam a partir do dia em que foi feita.
  */
 export function proximaAposConcluir(feitaEm: string, proximaAtual: string, intervalo: number, unidade: UnidadeRotina, diaDoMes?: number | null): string {
   const atual = proximaAtual.slice(0, 10)
+  if (unidade === 'semanas') {
+    // Semanal fica presa no dia da semana (todo domingo): feita na segunda atrasada, a próxima é o domingo seguinte.
+    let prox = atual
+    while (prox <= feitaEm) prox = somarDias(prox, Math.max(1, Math.floor(intervalo || 1)) * 7)
+    return prox
+  }
   const base = unidade === 'meses' && diaDoMes && atual > feitaEm ? atual : feitaEm
   return proximaData(base, intervalo, unidade, diaDoMes)
 }
@@ -75,8 +82,23 @@ export function ocorrencias(proxima: string, intervalo: number, unidade: Unidade
   return datas
 }
 
-export function descreverFrequencia(intervalo: number, unidade: UnidadeRotina, diaDoMes?: number | null): string {
+export const NOMES_DIA_SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado']
+export function diaDaSemana(data: string): number {
+  const [a, m, d] = data.slice(0, 10).split('-').map(Number)
+  return new Date(a, m - 1, d).getDay()
+}
+/** Primeira data a partir de `desde` (inclusive) que cai no dia da semana pedido (0 = domingo). */
+export function proximoDiaDaSemana(desde: string, dia: number): string {
+  return somarDias(desde, (dia - diaDaSemana(desde) + 7) % 7)
+}
+
+export function descreverFrequencia(intervalo: number, unidade: UnidadeRotina, diaDoMes?: number | null, proxima?: string): string {
   if (unidade === 'meses' && diaDoMes) return intervalo === 1 ? `todo dia ${diaDoMes}` : `dia ${diaDoMes}, a cada ${intervalo} meses`
+  if (unidade === 'semanas' && proxima) {
+    const nome = NOMES_DIA_SEMANA[diaDaSemana(proxima)]
+    const toda = nome === 'sábado' || nome === 'domingo' ? 'todo' : 'toda'
+    return intervalo === 1 ? `${toda} ${nome}` : `${nome}, a cada ${intervalo} semanas`
+  }
   if (intervalo === 1) return unidade === 'dias' ? 'todo dia' : unidade === 'semanas' ? 'toda semana' : 'todo mês'
   return `a cada ${intervalo} ${unidade}`
 }
