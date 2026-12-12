@@ -8,6 +8,7 @@ import { formatMoney } from '@/components/ui/Money'
 import { useApi } from '@/lib/useApi'
 import { api } from '@/lib/api'
 import { soData } from '@/lib/date'
+import { Demonstrativos } from '@/pages/relatorios/Demonstrativos'
 import { lancamentos as lancamentosMock } from '@/data/mockData'
 
 interface LancamentoApiRow {
@@ -25,6 +26,7 @@ type Periodo = '3' | '6' | '12' | 'personalizado'
 
 export function Relatorios() {
   const navigate = useNavigate()
+  const [abaRel, setAbaRel] = useState<'geral' | 'demonstrativos'>('geral')
   const { data, loading, error } = useApi<LancamentoApiRow[]>('/api/lancamentos', [])
   const { data: clientesData } = useApi<ClienteApiRow[]>('/api/clientes', [])
   const { data: pedidosData } = useApi<PedidoApiRow[]>('/api/pedidos', [])
@@ -198,10 +200,26 @@ export function Relatorios() {
       <div className="flex justify-between items-center mb-4">
         <div>
           <h1 className="text-2xl font-semibold m-0">Relatórios</h1>
-          <p className="text-[var(--muted-foreground)] text-sm mt-0.5">Como o período selecionado se comportou {usandoMock && '(dados de exemplo)'}</p>
+          <p className="text-[var(--muted-foreground)] text-sm mt-0.5">
+            {abaRel === 'geral' ? <>Como o período selecionado se comportou {usandoMock && '(dados de exemplo)'}</> : 'DRE, fluxo de caixa, balanço e relatório do MEI'}
+          </p>
         </div>
-        <Button variant="gradient" onClick={gerarPdf}><Download size={15} />Baixar PDF</Button>
+        {abaRel === 'geral' && <Button variant="gradient" onClick={gerarPdf}><Download size={15} />Baixar PDF</Button>}
       </div>
+
+      <div className="flex gap-1 mb-5 border-b border-[var(--border)]">
+        {([['geral', 'Visão geral'], ['demonstrativos', 'Demonstrativos contábeis']] as const).map(([id, rot]) => (
+          <button
+            key={id}
+            onClick={() => setAbaRel(id)}
+            className={`px-4 py-2 text-[13.5px] font-semibold -mb-px border-b-2 ${abaRel === id ? 'border-[var(--primary)] text-[var(--primary)]' : 'border-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}`}
+          >
+            {rot}
+          </button>
+        ))}
+      </div>
+
+      {abaRel === 'demonstrativos' ? <Demonstrativos /> : (<>
 
       <div className="mb-4 flex items-center gap-2 flex-wrap">
         {(['3', '6', '12'] as const).map(p => (
@@ -365,6 +383,7 @@ export function Relatorios() {
           </div>
         </Card>
       </div>
+      </>)}
     </div>
   )
 }
