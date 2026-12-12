@@ -1,6 +1,6 @@
 import { useState, useEffect, FormEvent } from 'react'
 import { useLocation } from 'react-router-dom'
-import { Plus, ChevronLeft, ChevronRight, Trash2, Pencil, Link as LinkIcon, FileText, Search, Boxes, Wallet } from 'lucide-react'
+import { Plus, ChevronLeft, ChevronRight, Trash2, Pencil, Link as LinkIcon, FileText, Search, Boxes, Wallet, MessageCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronUp } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { Money, formatMoney } from '@/components/ui/Money'
@@ -12,9 +12,19 @@ import { useApi } from '@/lib/useApi'
 import { api } from '@/lib/api'
 import { formatarDataBR } from '@/lib/date'
 import { StatusPedido } from '@/types'
+import { hojeLocal } from '@/lib/financeiro'
+import { saldoPedido, prazoAtrasado, devedoresPorCliente, linkWhatsApp, mensagemCobranca } from '@/lib/pedidos'
+
+type FiltroPedidos = 'todos' | 'receber' | 'pagos' | 'atrasados'
+const colunasPorFiltro: Record<FiltroPedidos, StatusPedido[]> = {
+  todos: ['orcamento', 'producao', 'pronto', 'entregue'],
+  receber: ['orcamento', 'producao', 'pronto', 'entregue'],
+  pagos: ['orcamento', 'producao', 'pronto', 'entregue'],
+  atrasados: ['orcamento', 'producao', 'pronto']
+}
 
 const colunas: { status: StatusPedido; titulo: string }[] = [
-  { status: 'orcamento', titulo: 'ORÇAMENTO' },
+  { status: 'orcamento', titulo: 'PEDIDO REALIZADO' },
   { status: 'producao', titulo: 'EM PRODUÇÃO' },
   { status: 'pronto', titulo: 'PRONTO' },
   { status: 'entregue', titulo: 'ENTREGUE' }
@@ -27,7 +37,7 @@ const statusAnterior: Record<StatusPedido, StatusPedido | null> = {
   orcamento: null, producao: 'orcamento', pronto: 'producao', entregue: 'pronto'
 }
 const statusLabel: Record<StatusPedido, string> = {
-  orcamento: 'Orçamento', producao: 'Em produção', pronto: 'Pronto', entregue: 'Entregue'
+  orcamento: 'Pedido realizado', producao: 'Em produção', pronto: 'Pronto', entregue: 'Entregue'
 }
 
 const pagamentoInfo: Record<string, { label: string; color: 'green' | 'amber' | 'red' }> = {
@@ -57,8 +67,9 @@ interface PedidoApiRow {
   link_arquivo: string | null; observacoes: string | null; catalogo_produto_id: string | null
   materiais_usados: MaterialUsado[] | null; itens: ItemPedido[] | null
   status_pagamento: string; forma_pagamento: string | null; valor_pago: string; data_pagamento: string | null
+  criado_em?: string
 }
-interface ClienteApiRow { id: string; nome: string }
+interface ClienteApiRow { id: string; nome: string; contato?: string | null }
 interface MaterialApiRow { id: string; nome: string; codigo?: string | null }
 interface CatalogoApiRow {
   id: string; codigo: string; nome: string; material_id: string | null
@@ -125,31 +136,63 @@ export function Pedidos() {
   const [form, setForm] = useState(formVazio)
   const [itens, setItens] = useState<ItemForm[]>([novoItemForm()])
   const [busca, setBusca] = useState('')
+  const [filtro, setFiltro] = useState<FiltroPedidos>('todos')
+  const [listaDevedoresAberta, setListaDevedoresAberta] = useState(true)
+  const hoje = hojeLocal()
 
+  // Atalhos vindos de outras telas: abrir novo pedido (já com o cliente), abrir um pedido, ou já filtrar.
+  const estadoNav = location.state as { abrirModal?: boolean; clienteId?: string; filtro?: FiltroPedidos; abrirPedido?: string } | null
   useEffect(() => {
-    if ((location.state as { abrirModal?: boolean })?.abrirModal) {
-      abrirNovo()
+    if (!estadoNav) return
+    if (estadoNav.filtro) setFiltro(estadoNav.filtro)
+    if (estadoNav.abrirModal) {
+      abrirNovo(estadoNav.clienteId)
       window.history.replaceState({}, '')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.state])
+  useEffect(() => {
+    if (!estadoNav?.abrirPedido || data.length === 0) return
+    const p = data.find(x => x.id === estadoNav.abrirPedido)
+    if (p) { setFichaAberta(p); window.history.replaceState({}, '') }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.state, data])
 
   const usandoMock = !loading && !!error
   const pedidos = usandoMock ? [] : data
 
-  const pedidosFiltrados = busca
+  const pedidosBusca = busca
     ? pedidos.filter(p =>
         p.peca.toLowerCase().includes(busca.toLowerCase()) ||
         p.cliente_nome.toLowerCase().includes(busca.toLowerCase()) ||
         String(p.numero).includes(busca))
     : pedidos
+  const passaFiltro: Record<FiltroPedidos, (p: PedidoApiRow) => boolean> = {
+    todos: () => true,
+    receber: p => saldoPedido(p) > 0.005,
+    pagos: p => p.status !== 'orcamento' && saldoPedido(p) <= 0.005,
+    atrasados: p => prazoAtrasado(p, hoje)
+  }
+  const contagem = (f: FiltroPedidos) => pedidosBusca.filter(passaFiltro[f]).length
+  const pedidosFiltrados = pedidosBusca.filter(passaFiltro[filtro])
+  const contatos = Object.fromEntries(clientesApi.map(c => [c.id, c.contato ?? null]))
+  const devedores = devedoresPorCliente(pedidosBusca, contatos)
+  const totalReceber = devedores.reduce((s, d) => s + d.total, 0)
+  const pedidosDevendo = devedores.reduce((s, d) => s + d.pedidos.length, 0)
+  function cobrar(d: (typeof devedores)[number]) {
+    window.open(linkWhatsApp(d.contato, mensagemCobranca(d)), '_blank')
+  }
+  function cobrarPedido(p: PedidoApiRow) {
+    const falta = saldoPedido(p)
+    cobrar({ cliente_id: p.cliente_id, nome: p.cliente_nome, contato: contatos[p.cliente_id] ?? null, total: falta, pedidos: [{ id: p.id, numero: p.numero, peca: p.peca, falta, status: p.status }] })
+  }
 
   const totalFormulario = itens.reduce(
     (s, i) => s + (Number(i.valor_unitario.replace(',', '.')) || 0) * (Number(i.quantidade) || 1), 0
   )
 
-  function abrirNovo() {
-    setForm(formVazio)
+  function abrirNovo(clienteId?: string) {
+    setForm({ ...formVazio, cliente_id: clienteId ?? '' })
     setItens([novoItemForm()])
     setModalOpen(true)
   }
@@ -312,21 +355,79 @@ export function Pedidos() {
       <CabecalhoPagina
         titulo="Pedidos"
         descricao={`Fluxo de produção ${usandoMock ? '(sem conexão com o banco)' : ''}`}
-        acao={<Button variant="gradient" onClick={abrirNovo}><Plus size={15} />Novo pedido</Button>}
+        acao={<Button variant="gradient" onClick={() => abrirNovo()}><Plus size={15} />Novo pedido</Button>}
       />
 
-      <div className="relative mb-4 max-w-[320px]">
-        <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)]" />
-        <input
-          value={busca}
-          onChange={e => setBusca(e.target.value)}
-          placeholder="Buscar por peça, cliente ou nº..."
-          className="w-full pl-9 pr-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--muted)] text-sm"
-        />
+      <div className="flex items-center gap-3 mb-4 flex-wrap">
+        <div className="relative w-[320px] max-w-full">
+          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted-foreground)]" />
+          <input
+            value={busca}
+            onChange={e => setBusca(e.target.value)}
+            placeholder="Buscar por peça, cliente ou nº..."
+            className="w-full pl-9 pr-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--muted)] text-sm"
+          />
+        </div>
+        <div className="flex items-center gap-1 bg-[var(--muted)] rounded-lg p-1">
+          {([
+            ['todos', 'Todos', null],
+            ['receber', 'A receber', Wallet],
+            ['pagos', 'Pagos', CheckCircle2],
+            ['atrasados', 'Prazo atrasado', AlertTriangle]
+          ] as [FiltroPedidos, string, typeof Wallet | null][]).map(([f, rot, Icone]) => {
+            const n = contagem(f)
+            const ativo = filtro === f
+            const alerta = (f === 'receber' || f === 'atrasados') && n > 0
+            return (
+              <button key={f} onClick={() => setFiltro(f)} className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 ${ativo ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}`}>
+                {Icone && <Icone size={13} />}{rot}
+                <span className={`text-[10.5px] rounded-full px-1.5 min-w-[18px] text-center ${ativo ? 'bg-white/25' : alerta ? (f === 'receber' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300' : 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300') : 'bg-[var(--card)]'}`}>{n}</span>
+              </button>
+            )
+          })}
+        </div>
       </div>
 
+      {filtro === 'receber' && (
+        <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl mb-4 overflow-hidden">
+          <div className="flex items-center gap-6 px-4 py-3 flex-wrap">
+            <div>
+              <div className="text-[11px] font-semibold text-[var(--muted-foreground)]">Total a receber</div>
+              <div className="text-xl font-extrabold text-amber-600 dark:text-amber-400">{formatMoney(totalReceber)}</div>
+            </div>
+            <div className="text-[13px] text-[var(--muted-foreground)]">
+              em <b className="text-[var(--foreground)]">{pedidosDevendo}</b> pedido(s) de <b className="text-[var(--foreground)]">{devedores.length}</b> cliente(s)
+            </div>
+            {devedores.length > 0 && (
+              <button onClick={() => setListaDevedoresAberta(v => !v)} className="ml-auto text-xs font-semibold text-[var(--primary)] flex items-center gap-1">
+                {listaDevedoresAberta ? <>Esconder por cliente <ChevronUp size={13} /></> : <>Ver por cliente <ChevronDown size={13} /></>}
+              </button>
+            )}
+          </div>
+          {listaDevedoresAberta && devedores.length > 0 && (
+            <div className="border-t border-[var(--border)] grid grid-cols-1 lg:grid-cols-2">
+              {devedores.map(d => (
+                <div key={d.cliente_id} className="flex items-center gap-3 px-4 py-2.5 border-b border-[var(--border)] lg:odd:border-r">
+                  <div className="flex-1 min-w-0">
+                    <div className="text-[13.5px] font-bold truncate">{d.nome}</div>
+                    <div className="text-[11.5px] text-[var(--muted-foreground)] truncate">
+                      {d.pedidos.map(p => `#${p.numero ?? '—'} ${p.peca}`).join(' · ')}
+                    </div>
+                  </div>
+                  <div className="text-[14px] font-extrabold whitespace-nowrap">{formatMoney(d.total)}</div>
+                  <button onClick={() => cobrar(d)} title={d.contato ? `Abrir conversa com ${d.contato}` : 'Sem telefone cadastrado: escolha o contato no WhatsApp'} className="text-xs font-semibold px-2.5 h-8 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900 flex items-center gap-1.5 whitespace-nowrap hover:opacity-85">
+                    <MessageCircle size={13} />Cobrar
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {devedores.length === 0 && <div className="px-4 pb-3 text-[13px] text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5"><CheckCircle2 size={14} />Ninguém devendo. Tudo recebido!</div>}
+        </div>
+      )}
+
       <div className="flex gap-3.5 overflow-x-auto">
-        {colunas.map(col => {
+        {colunas.filter(c => colunasPorFiltro[filtro].includes(c.status)).map(col => {
           const items = pedidosFiltrados.filter(p => p.status === col.status)
           return (
             <div key={col.status} className="bg-[var(--muted)] rounded-xl p-3 min-w-[240px] flex-1">
@@ -361,7 +462,13 @@ export function Pedidos() {
                       <Money value={Number(p.valor)} />
                       <span>{p.prazo ? formatarDataBR(p.prazo) : '—'}</span>
                     </div>
-                    <div className="mb-2"><Badge color={pag.color}>{pag.label}</Badge></div>
+                    <div className="mb-2 flex items-center gap-1.5 flex-wrap">
+                      <Badge color={pag.color}>{pag.label}</Badge>
+                      {p.status !== 'orcamento' && saldoPedido(p) > 0.005 && p.status_pagamento === 'parcial' && (
+                        <span className="text-[11px] font-bold text-amber-700 dark:text-amber-400">falta {formatMoney(saldoPedido(p))}</span>
+                      )}
+                      {prazoAtrasado(p, hoje) && <Badge color="red">prazo vencido</Badge>}
+                    </div>
 
                     {confirmandoId === p.id ? (
                       <div onClick={e => e.stopPropagation()}>
@@ -474,6 +581,17 @@ export function Pedidos() {
                 )}
               </div>
             </div>
+            {saldoPedido(fichaAberta) > 0.005 && (
+              <div className="flex items-center justify-between gap-3 rounded-lg px-3 py-2.5 bg-amber-50 border border-amber-200 dark:bg-amber-950/30 dark:border-amber-900">
+                <div>
+                  <div className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">Falta receber</div>
+                  <div className="text-base font-extrabold text-amber-700 dark:text-amber-300">{formatMoney(saldoPedido(fichaAberta))}</div>
+                </div>
+                <button onClick={() => cobrarPedido(fichaAberta)} className="text-xs font-semibold px-3 h-8 rounded-lg bg-emerald-600 text-white flex items-center gap-1.5 hover:opacity-90">
+                  <MessageCircle size={13} />Cobrar no WhatsApp
+                </button>
+              </div>
+            )}
 
             <div><span className="text-xs font-semibold text-[var(--muted-foreground)] block">Prazo</span>{fichaAberta.prazo ? formatarDataBR(fichaAberta.prazo) : '—'}</div>
             {fichaAberta.observacoes && (
