@@ -319,7 +319,7 @@ export function Dashboard() {
       <div className="flex gap-4 flex-wrap items-stretch">
         <Kpi icone={Wallet} titulo="Caixa" valor={<span className={caixa < 0 ? 'text-red-600' : ''}><Money value={caixa} /></span>} sub={<>projetado <b><Money value={projetado} /></b></>} onClick={() => navigate('/financeiro')} />
         <Kpi icone={PiggyBank} titulo="Investido" valor={<span className="text-violet-700 dark:text-violet-400"><Money value={investido} /></span>} sub={<>patrimônio <b><Money value={caixa + investido} /></b></>} onClick={() => navigate('/financeiro')} />
-        <Kpi icone={Banknote} titulo="A receber" valor={<Money value={aReceber.total} />} sub={`de ${aReceber.pedidosEmAberto} pedido(s)`} onClick={() => navigate('/pedidos')} />
+        <Kpi icone={Banknote} titulo="A receber" valor={<Money value={aReceber.total} />} sub={`de ${aReceber.pedidosEmAberto} pedido(s)`} onClick={() => navigate('/pedidos', { state: { filtro: 'receber' } })} />
         <Kpi
           icone={CalendarClock}
           titulo="A pagar em 7 dias"
