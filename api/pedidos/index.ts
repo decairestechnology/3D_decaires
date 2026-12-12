@@ -244,7 +244,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       SELECT p.id, p.numero, p.cliente_id, c.nome as cliente_nome, p.peca, p.material, p.valor, p.prazo, p.status,
         p.material_id, m.nome as material_nome, p.peso_filamento_g, p.link_arquivo, p.observacoes,
         p.catalogo_produto_id, p.materiais_usados, p.itens,
-        p.status_pagamento, p.forma_pagamento, p.valor_pago, p.data_pagamento
+        p.status_pagamento, p.forma_pagamento, p.valor_pago, p.data_pagamento, p.criado_em
       FROM pedidos p
       JOIN clientes c ON c.id = p.cliente_id
       LEFT JOIN materiais m ON m.id = p.material_id
