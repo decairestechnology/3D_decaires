@@ -153,10 +153,11 @@ export function valorRecebidoPedido(p: PedidoParaReceber): number {
 }
 
 /**
- * Quanto ainda falta receber.
- * - Pedido em "orçamento" ainda não foi fechado: não é dívida de ninguém.
+ * Quanto os clientes ainda devem dos PEDIDOS.
+ * - Pedido em "orçamento" ainda não foi fechado: não entra.
  * - Pedido fechado (em produção, pronto ou entregue): total − o que já pagou.
- * - Mais as receitas lançadas à mão como "vou receber".
+ * Receitas lançadas à mão como "vou receber" não entram aqui (não são pedidos):
+ * elas ficam na aba Contas a pagar → A receber, e entram no caixa projetado.
  */
 export function calcularAReceber(pedidos: PedidoParaReceber[], receitasPendentes = 0) {
   const fechados = pedidos.filter(p => p.status !== 'orcamento')
