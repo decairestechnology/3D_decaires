@@ -18,7 +18,7 @@ import { api } from '@/lib/api'
 import { formatarDataBR } from '@/lib/date'
 import {
   LancamentoApiRow, Lancamento, normalizarLancamento, CategoriaFinanceira, categoriasPadrao, formasPagamento,
-  InvestimentoApiRow, MovimentoApiRow, hojeLocal, somarMeses, lerValor, valorParaCampo, motivoErro, diasAte
+  InvestimentoApiRow, MovimentoApiRow, calcularAReceber, hojeLocal, somarMeses, lerValor, valorParaCampo, motivoErro, diasAte
 } from '@/lib/financeiro'
 import { AbaInvestimentos } from '@/pages/financeiro/AbaInvestimentos'
 import { AbaContas } from '@/pages/financeiro/AbaContas'
@@ -104,12 +104,9 @@ export function Financeiro() {
   const saldoCaixa = pagos.reduce((s, l) => s + (l.tipo === 'receita' ? l.valor : -l.valor), 0) + transferenciasCaixa
   const patrimonio = saldoCaixa + totalInvestido
 
-  /** Quanto os clientes ainda devem (pedidos) + receitas lançadas como pendentes. */
-  const aReceberPedidos = pedidosApi.reduce((s, p) => {
-    if (p.status_pagamento === 'pago') return s
-    return s + Math.max(Number(p.valor) - Number(p.valor_pago ?? 0), 0)
-  }, 0)
-  const aReceber = aReceberPedidos + pendentes.filter(l => l.tipo === 'receita').reduce((s, l) => s + l.valor, 0)
+  /** Quanto os clientes ainda devem — mesmo cálculo do Dashboard (src/lib/financeiro.ts). */
+  const receberInfo = calcularAReceber(pedidosApi, pendentes.filter(l => l.tipo === 'receita').reduce((s, l) => s + l.valor, 0))
+  const aReceber = receberInfo.total
   const despesasPendentes = pendentes.filter(l => l.tipo === 'despesa')
   const aPagar = despesasPendentes.reduce((s, l) => s + l.valor, 0)
   const vencidas = despesasPendentes.filter(l => diasAte(l.vencimento) < 0)
@@ -332,7 +329,9 @@ export function Financeiro() {
         <Card className="flex-1 min-w-[190px]">
           <div className="text-xs font-semibold text-[var(--muted-foreground)] flex items-center gap-1.5 mb-2"><Clock size={14} />A receber</div>
           <div className="text-2xl font-extrabold text-amber-600"><Money value={aReceber} /></div>
-          <div className="text-xs text-[var(--muted-foreground)] mt-1">pedidos e receitas pendentes</div>
+          <div className="text-xs text-[var(--muted-foreground)] mt-1">
+            {receberInfo.pedidosEmAberto} pedido(s){receberInfo.deLancamentos > 0 ? ` + ${formatMoney(receberInfo.deLancamentos)} lançados` : ''}
+          </div>
         </Card>
         <Card className="flex-1 min-w-[190px] cursor-pointer" onClick={() => setAba('contas')}>
           <div className="text-xs font-semibold text-[var(--muted-foreground)] flex items-center gap-1.5 mb-2"><CalendarClock size={14} />A pagar</div>
