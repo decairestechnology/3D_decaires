@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Money, formatMoney } from '@/components/ui/Money'
 import { useApi } from '@/lib/useApi'
+import { calcularAReceber } from '@/lib/financeiro'
 import { formatarDataBR, soData } from '@/lib/date'
 import { pedidos as pedidosMock } from '@/data/mockData'
 
@@ -21,7 +22,7 @@ interface PedidoApiRow {
   id: string; cliente_nome: string; peca: string; valor: string; prazo: string | null; status: string
   status_pagamento?: string; valor_pago?: string
 }
-interface LancamentoApiRow { tipo: 'receita' | 'despesa'; valor: string; data: string }
+interface LancamentoApiRow { tipo: 'receita' | 'despesa'; valor: string; data: string; status?: 'pago' | 'pendente' | null }
 interface MaterialApiRow { nome: string; estoque_g: string; capacidade_g: string; alerta_estoque_g: string | null }
 interface EquipamentoApiRow { id: string; nome: string; tipo: 'impressora' | 'ferramenta'; status: string }
 
@@ -41,7 +42,9 @@ function situacaoPrazo(prazoISO: string): { color: 'red' | 'amber' | 'cyan'; lab
 export function Dashboard() {
   const navigate = useNavigate()
   const { data, loading, error } = useApi<PedidoApiRow[]>('/api/pedidos', [])
-  const { data: lancData } = useApi<LancamentoApiRow[]>('/api/lancamentos', [])
+  // Busca também os pendentes, pra o "A receber" somar igual ao do Financeiro.
+  const { data: lancTodos } = useApi<LancamentoApiRow[]>('/api/lancamentos?todos=1', [])
+  const lancData = lancTodos.filter(l => (l.status ?? 'pago') === 'pago')
   const { data: matData } = useApi<MaterialApiRow[]>('/api/materiais', [])
   const { data: equipData } = useApi<EquipamentoApiRow[]>('/api/equipamentos', [])
 
@@ -61,11 +64,9 @@ export function Dashboard() {
   const lucro = faturamento - despesas
   const margem = faturamento > 0 ? Math.round((lucro / faturamento) * 100) : 0
 
-  // Quanto o cliente ainda deve: pedido não cancelado com pagamento pendente ou parcial
-  const aReceber = (usandoMock ? [] : data).reduce((s, p) => {
-    if (p.status_pagamento === 'pago') return s
-    return s + (Number(p.valor) - Number(p.valor_pago ?? 0))
-  }, 0)
+  // Mesmo cálculo do Financeiro (src/lib/financeiro.ts), pra os dois sempre baterem.
+  const receitasPendentes = lancTodos.filter(l => l.status === 'pendente' && l.tipo === 'receita').reduce((s, l) => s + Number(l.valor), 0)
+  const aReceber = calcularAReceber(usandoMock ? [] : data, receitasPendentes).total
 
   const materiaisBaixos = matData.filter(m => {
     // Alerta em gramas manda quando definido; senão cai no padrão de 25% do rolo.
