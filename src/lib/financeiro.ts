@@ -133,3 +133,39 @@ export function saldoAte(movs: MovimentoApiRow[], dataIso: string): number {
     .filter(m => m.data.slice(0, 10) <= dataIso)
     .reduce((s, m) => s + (m.tipo === 'resgate' ? -Number(m.valor) : Number(m.valor)), 0)
 }
+
+// ---------------------------------------------------------------------
+// A receber — UM cálculo só, usado pelo Dashboard e pelo Financeiro
+// ---------------------------------------------------------------------
+export interface PedidoParaReceber {
+  valor: string | number
+  status: string
+  status_pagamento?: string | null
+  valor_pago?: string | number | null
+}
+
+/** Quanto o cliente já pagou do pedido (mesma regra do servidor). */
+export function valorRecebidoPedido(p: PedidoParaReceber): number {
+  const total = Number(p.valor) || 0
+  if (p.status_pagamento === 'pago') return total
+  if (p.status_pagamento === 'parcial') return Math.min(Math.max(Number(p.valor_pago) || 0, 0), total)
+  return 0
+}
+
+/**
+ * Quanto ainda falta receber.
+ * - Pedido em "orçamento" ainda não foi fechado: não é dívida de ninguém.
+ * - Pedido fechado (em produção, pronto ou entregue): total − o que já pagou.
+ * - Mais as receitas lançadas à mão como "vou receber".
+ */
+export function calcularAReceber(pedidos: PedidoParaReceber[], receitasPendentes = 0) {
+  const fechados = pedidos.filter(p => p.status !== 'orcamento')
+  const porPedido = fechados.map(p => Math.max((Number(p.valor) || 0) - valorRecebidoPedido(p), 0))
+  const dePedidos = porPedido.reduce((s, v) => s + v, 0)
+  return {
+    total: dePedidos + receitasPendentes,
+    dePedidos: dePedidos,
+    deLancamentos: receitasPendentes,
+    pedidosEmAberto: porPedido.filter(v => v > 0.005).length
+  }
+}
