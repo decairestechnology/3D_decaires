@@ -124,13 +124,13 @@ export function Configuracoes() {
 
       <Card className="mt-4 flex-1 min-w-[300px] max-w-[420px] order-1">
         <div className="text-xs font-bold text-[var(--muted-foreground)] mb-3">PADRÕES DO ORÇAMENTO</div>
-        <Label>Lucro sobre o custo — padrão (%)</Label>
+        <Label>Markup padrão (%)</Label>
         <Input value={prefs.margemPadrao} onChange={e => setPrefs(p => ({ ...p, margemPadrao: e.target.value }))} />
         <div className="text-[11px] text-[var(--muted-foreground)] -mt-2 mb-3">
-          Quanto você ganha em cima do que gastou. 100% = vende pelo dobro do custo (custou R$ 10, vende por R$ 20). É o mesmo cálculo que o sistema sempre usou.
+          Markup = quanto você ganha em cima do custo. 100% = vende pelo dobro (custou R$ 10, vende por R$ 20). É o mesmo cálculo que o sistema sempre usou — só o nome mudou.
           {(() => {
             const m = numeroBR(prefs.margemPadrao)
-            return m > -100 ? <> Com {prefs.margemPadrao}% sobre o custo, do preço de venda sobra <b>{(Math.round((m / (100 + m)) * 1000) / 10).toLocaleString('pt-BR')}%</b> de lucro (margem real).</> : null
+            return m > -100 ? <> Com {prefs.margemPadrao}% de markup, do preço de venda sobra <b>{(Math.round((m / (100 + m)) * 1000) / 10).toLocaleString('pt-BR')}%</b> de lucro (margem real).</> : null
           })()}
         </div>
         <Label>Tarifa de energia (R$/kWh)</Label>
@@ -213,7 +213,7 @@ export function Configuracoes() {
             <input type="checkbox" className="w-4 h-4 mt-0.5 accent-[var(--primary)]" checked={prefs.repassarTaxa} onChange={e => setPrefs(p => ({ ...p, repassarTaxa: e.target.checked }))} />
             <span>
               Repassar a taxa no preço
-              <span className="block text-[11px] text-[var(--muted-foreground)]">O preço sobe o suficiente pra taxa não comer seu lucro (quando você define o preço pelo %).</span>
+              <span className="block text-[11px] text-[var(--muted-foreground)]">No modo markup, o preço sobe o suficiente pra taxa não comer seu lucro.</span>
             </span>
           </label>
         </div>
