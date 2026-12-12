@@ -31,6 +31,21 @@ interface ItemSalvo {
   horasMaoObra?: string; quantidade: number; custoUnitario: number; valor: number
   /** Margem usada nessa peça. Peças antigas não têm — aí cai na margem do orçamento. */
   margem?: string
+  /** Como o preço foi definido. Sem isso = pela margem (como sempre foi). */
+  precoModo?: PrecoModo
+  /** Valor digitado quando o preço foi definido por unidade ou pelo total. */
+  precoValor?: string
+}
+/** margem: você diz a %; unitario: diz quanto cobra por unidade; total: diz quanto cobra pela linha toda. */
+type PrecoModo = 'margem' | 'unitario' | 'total'
+
+function lerNumero(t: string): number {
+  const limpo = String(t ?? '').trim().replace(/\s|R\$/g, '')
+  if (!limpo) return NaN
+  return Number(limpo.includes(',') ? limpo.replace(/\./g, '').replace(',', '.') : limpo)
+}
+function numParaCampo(v: number): string {
+  return Number.isFinite(v) ? (Math.round(v * 100) / 100).toFixed(2).replace('.', ',') : ''
 }
 interface OrcamentoSalvoApiRow {
   id: string; cliente_id: string | null; cliente_nome: string | null
@@ -66,6 +81,8 @@ interface ItemOrcamento {
   quantidade: string
   impressoraId: string
   margem: string
+  precoModo: PrecoModo
+  precoValor: string
 }
 
 function novaLinhaMaterial(): MaterialLinha {
@@ -75,7 +92,7 @@ function novaLinhaExtra(): ExtraLinha {
   return { id: crypto.randomUUID(), extraId: '', quantidade: '1' }
 }
 function novoItem(margemPadrao = '60'): ItemOrcamento {
-  return { id: crypto.randomUUID(), nome: '', materiais: [novaLinhaMaterial()], extras: [], horas: '6', horasMaoObra: '0', quantidade: '1', impressoraId: '', margem: margemPadrao }
+  return { id: crypto.randomUUID(), nome: '', materiais: [novaLinhaMaterial()], extras: [], horas: '6', horasMaoObra: '0', quantidade: '1', impressoraId: '', margem: margemPadrao, precoModo: 'margem', precoValor: '' }
 }
 
 export function Orcamento() {
@@ -132,9 +149,21 @@ export function Orcamento() {
 
   const clienteNome = clientesApi.find(c => c.id === clienteId)?.nome ?? ''
 
-  function atualizarItem(id: string, campo: 'nome' | 'horas' | 'horasMaoObra' | 'quantidade' | 'impressoraId' | 'margem', valor: string) {
+  function atualizarItem(id: string, campo: 'nome' | 'horas' | 'horasMaoObra' | 'quantidade' | 'impressoraId' | 'margem' | 'precoValor', valor: string) {
     setItens(lista => lista.map(it => (it.id === id ? { ...it, [campo]: valor } : it)))
   }
+  /** Troca o jeito de definir o preço, já preenchendo com o valor atual pra não dar salto. */
+  function mudarPrecoModo(id: string, novo: PrecoModo) {
+    const idx = itens.findIndex(i => i.id === id)
+    const l = calculo.linhas[idx]
+    setItens(lista => lista.map(it => {
+      if (it.id !== id || it.precoModo === novo) return it
+      if (novo === 'margem') return { ...it, precoModo: novo, margem: l ? String(Math.round(l.margemEfetiva * 10) / 10) : it.margem }
+      if (novo === 'unitario') return { ...it, precoModo: novo, precoValor: l ? numParaCampo(l.precoUnitario) : '' }
+      return { ...it, precoModo: novo, precoValor: l ? numParaCampo(l.precoLinha) : '' }
+    }))
+  }
+
   function removerItem(id: string) {
     setItens(lista => (lista.length > 1 ? lista.filter(it => it.id !== id) : lista))
   }
@@ -165,7 +194,13 @@ export function Orcamento() {
         potenciaW: impressoras.find(i => i.id === it.impressoraId)?.potencia_w ?? undefined
       })
       const qtd = parseFloat(it.quantidade.replace(',', '.')) || 1
-      const precoLinha = r.precoUnitario * qtd
+      // Preço definido por você: a margem é que passa a ser calculada.
+      const valorDigitado = lerNumero(it.precoValor)
+      let precoUnitario = r.precoUnitario
+      if (it.precoModo === 'unitario' && Number.isFinite(valorDigitado)) precoUnitario = valorDigitado
+      if (it.precoModo === 'total' && Number.isFinite(valorDigitado)) precoUnitario = valorDigitado / qtd
+      const margemEfetiva = r.custoTotal > 0 ? (precoUnitario / r.custoTotal - 1) * 100 : 0
+      const precoLinha = precoUnitario * qtd
       return {
         item: it,
         custoMaterial: r.custoFilamento,
@@ -174,10 +209,11 @@ export function Orcamento() {
         custoMaoObra: r.custoMaoObra,
         custoManutencao: r.custoManutencao,
         custoUnitario: r.custoTotal,
-        precoUnitario: r.precoUnitario,
+        precoUnitario,
         precoLinha,
         qtd,
-        lucroLinha: r.lucroUnitario * qtd
+        margemEfetiva,
+        lucroLinha: (precoUnitario - r.custoTotal) * qtd
       }
     })
 
@@ -347,7 +383,10 @@ export function Orcamento() {
         extras: l.item.extras.filter(e => e.extraId).map(e => ({ extraId: e.extraId, quantidade: e.quantidade })),
         horas: l.item.horas,
         horasMaoObra: l.item.horasMaoObra,
-        margem: l.item.margem,
+        // Guarda a margem que realmente ficou, mesmo quando o preço foi digitado.
+        margem: l.item.precoModo === 'margem' ? l.item.margem : String(Math.round(l.margemEfetiva * 100) / 100),
+        precoModo: l.item.precoModo,
+        precoValor: l.item.precoModo === 'margem' ? undefined : l.item.precoValor,
         quantidade: l.qtd,
         custoUnitario: l.custoUnitario,
         valor: l.precoLinha
@@ -395,6 +434,8 @@ export function Orcamento() {
             horasMaoObra: it.horasMaoObra ?? '0',
             impressoraId: '',
             margem: it.margem ?? o.margem,
+            precoModo: it.precoModo ?? 'margem',
+            precoValor: it.precoValor ?? '',
             horas: it.horas ?? '6',
             quantidade: String(it.quantidade)
           }))
@@ -777,8 +818,47 @@ export function Orcamento() {
                   <div><Label>Trabalho manual (h)</Label><Input placeholder="0" value={it.horasMaoObra} onChange={e => atualizarItem(it.id, 'horasMaoObra', e.target.value)} /></div>
                   <div><Label>Quantidade</Label><Input value={it.quantidade} onChange={e => atualizarItem(it.id, 'quantidade', e.target.value)} /></div>
                 </div>
-                <Label>Margem de lucro desta peça (%)</Label>
-                <Input value={it.margem} onChange={e => atualizarItem(it.id, 'margem', e.target.value)} />
+                <div className="flex items-center justify-between gap-2 flex-wrap mb-1.5">
+                  <span className="text-xs font-semibold text-[var(--muted-foreground)]">Como definir o preço</span>
+                  <div className="flex items-center gap-1 bg-[var(--muted)] rounded-lg p-1" role="group" aria-label="Como definir o preço">
+                    {([
+                      ['margem', 'Margem %'],
+                      ['unitario', 'Preço por unidade'],
+                      ['total', 'Valor total']
+                    ] as [PrecoModo, string][]).map(([m, rot]) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => mudarPrecoModo(it.id, m)}
+                        className={`px-2.5 py-1 rounded-md text-xs font-semibold ${it.precoModo === m ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'}`}
+                      >
+                        {rot}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {it.precoModo === 'margem' ? (
+                  <>
+                    <Label>Margem de lucro desta peça (%)</Label>
+                    <Input value={it.margem} onChange={e => atualizarItem(it.id, 'margem', e.target.value)} />
+                  </>
+                ) : (
+                  <>
+                    <Label>{it.precoModo === 'unitario' ? 'Quanto quer cobrar por unidade (R$)' : `Quanto quer cobrar pelas ${linha?.qtd ?? 1} unidade(s) (R$)`}</Label>
+                    <Input placeholder="0,00" value={it.precoValor} onChange={e => atualizarItem(it.id, 'precoValor', e.target.value)} />
+                  </>
+                )}
+                {linha && (
+                  <div className={`-mt-1 mb-3 rounded-lg px-3 py-2 text-[12.5px] flex flex-wrap gap-x-4 gap-y-1 border ${linha.margemEfetiva < 0 ? 'border-red-300 bg-red-50 dark:bg-red-950/30' : 'border-[var(--border)] bg-[var(--card)]'}`}>
+                    <span>Preço/un.: <b>{formatMoney(linha.precoUnitario)}</b></span>
+                    <span>Total da peça: <b>{formatMoney(linha.precoLinha)}</b></span>
+                    <span>Margem: <b className={linha.margemEfetiva < 0 ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-400'}>{(Math.round(linha.margemEfetiva * 10) / 10).toLocaleString('pt-BR')}%</b></span>
+                    <span>Lucro: <b className={linha.lucroLinha < 0 ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-400'}>{formatMoney(linha.lucroLinha)}</b></span>
+                    {linha.margemEfetiva < 0 && (
+                      <span className="w-full text-red-600 font-semibold">Abaixo do custo — prejuízo de {formatMoney(-linha.lucroLinha)} nessa peça.</span>
+                    )}
+                  </div>
+                )}
                 <div className="flex justify-between flex-wrap gap-x-3 gap-y-1 text-xs text-[var(--muted-foreground)] bg-[var(--muted)] rounded-lg px-3 py-2 mt-1">
                   <span>Filamento: {formatMoney(linha?.custoMaterial ?? 0)}</span>
                   {(linha?.custoExtras ?? 0) > 0 && <span>Extras: {formatMoney(linha?.custoExtras ?? 0)}</span>}
@@ -791,8 +871,6 @@ export function Orcamento() {
                   {(linha?.custoMaoObra ?? 0) > 0 && <span>Mão de obra: {formatMoney(linha?.custoMaoObra ?? 0)}</span>}
                   {(linha?.custoManutencao ?? 0) > 0 && <span>Manutenção: {formatMoney(linha?.custoManutencao ?? 0)}</span>}
                   <span className="font-semibold">Custo/un.: {formatMoney(linha?.custoUnitario ?? 0)}</span>
-                  <span>Preço/un.: {formatMoney(linha?.precoUnitario ?? 0)}</span>
-                  <span className="font-semibold text-emerald-600 dark:text-emerald-400">Lucro: {formatMoney(linha?.lucroLinha ?? 0)}</span>
                 </div>
               </Card>
             )
