@@ -12,6 +12,10 @@ export interface ResultadoCusto {
   custoEnergia: number
   custoMaoObra: number
   custoManutencao: number
+  /** Reserva pra impressão que dá errado (filamento + energia perdidos) */
+  custoFalhas: number
+  /** Desgaste da impressora pelo tempo de uso */
+  custoDesgaste: number
   custoTotal: number
   precoUnitario: number
   lucroUnitario: number
@@ -23,8 +27,9 @@ function num(v: string): number {
 
 /**
  * Calcula o custo real de produção de uma peça, somando tudo:
- * filamento + materiais extras + energia + mão de obra + reserva de manutenção.
- * A margem de lucro é aplicada por cima do custo total.
+ * filamento + materiais extras + energia + mão de obra + falhas + desgaste + manutenção.
+ * O MARKUP (campo "margem") é aplicado por cima do custo total.
+ * Margem real (lucro ÷ preço) é outra coisa — ver margemReal().
  */
 export function calcularCusto(params: {
   materiaisLinhas: LinhaMaterialCusto[]
@@ -39,6 +44,8 @@ export function calcularCusto(params: {
   potenciaW?: string
   /** Horas de trabalho manual (acabamento, montagem). Se vazio, usa 0. */
   horasMaoObra?: string
+  /** Desgaste da impressora em R$/hora (ver desgastePorHora). Se vazio, 0. */
+  desgasteHora?: number
 }): ResultadoCusto {
   const prefs = carregarPreferencias()
 
@@ -56,7 +63,11 @@ export function calcularCusto(params: {
   const custoEnergia = calcularCustoEnergia(potencia, num(params.horasImpressao), num(params.tarifaKwh))
   const custoMaoObra = num(params.horasMaoObra ?? '0') * num(prefs.custoMaoObraHora)
 
-  const subtotal = custoFilamento + custoExtras + custoEnergia + custoMaoObra
+  // Impressão que falha joga fora filamento e energia — reserva uma % pra isso.
+  const custoFalhas = (custoFilamento + custoEnergia) * (num(prefs.percentualFalhas ?? '0') / 100)
+  const custoDesgaste = (params.desgasteHora ?? 0) * num(params.horasImpressao)
+
+  const subtotal = custoFilamento + custoExtras + custoEnergia + custoMaoObra + custoFalhas + custoDesgaste
   const custoManutencao = subtotal * (num(prefs.percentualManutencao) / 100)
   const custoTotal = subtotal + custoManutencao
 
@@ -68,6 +79,8 @@ export function calcularCusto(params: {
     custoEnergia,
     custoMaoObra,
     custoManutencao,
+    custoFalhas,
+    custoDesgaste,
     custoTotal,
     precoUnitario,
     lucroUnitario: precoUnitario - custoTotal
@@ -77,4 +90,11 @@ export function calcularCusto(params: {
 /** Custo unitário de um material extra (custo total pago ÷ quantidade comprada) */
 export function custoUnitarioExtra(custoTotal: number, quantidade: number): number {
   return quantidade > 0 ? custoTotal / quantidade : 0
+}
+
+/** Margem real: quanto do preço de venda (depois da taxa do canal) é lucro. */
+export function margemReal(preco: number, custo: number, taxaPercentual = 0): number {
+  if (preco <= 0) return 0
+  const liquido = preco * (1 - taxaPercentual / 100)
+  return ((liquido - custo) / preco) * 100
 }
