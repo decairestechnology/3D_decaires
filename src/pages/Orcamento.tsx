@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Send, Plus, Trash2, Save, PackageCheck, Pencil, ChevronDown, Layers, X, Copy } from 'lucide-react'
+import { Send, Plus, Trash2, Save, PackageCheck, Pencil, ChevronDown, Layers, X, Copy, ListOrdered, Sigma, StickyNote } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
@@ -35,6 +35,23 @@ interface ItemSalvo {
 interface OrcamentoSalvoApiRow {
   id: string; cliente_id: string | null; cliente_nome: string | null
   itens: ItemSalvo[]; margem: string; custo_energia_hora: string; valor_total: string; convertido: boolean; criado_em: string
+  observacoes?: string | null
+  /** 'soma' = as peças somam; 'opcoes' = são alternativas e o cliente escolhe uma. */
+  modo?: 'soma' | 'opcoes' | null
+}
+type ModoOrcamento = 'soma' | 'opcoes'
+
+/** Linha pronta pra PDF/WhatsApp, venha do montador ou de um orçamento salvo. */
+interface LinhaSaida { nome: string; qtd: number; valor: number; unitario: number; materiais: string }
+
+/** Valor que representa o orçamento: soma das peças, ou a opção mais barata no modo opções. */
+function valorDoOrcamento(valores: number[], modo: ModoOrcamento): number {
+  if (valores.length === 0) return 0
+  return modo === 'opcoes' ? Math.min(...valores) : valores.reduce((s, v) => s + v, 0)
+}
+
+function escaparHtml(t: string) {
+  return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
 interface MaterialLinha { id: string; materialId: string; peso: string }
@@ -102,6 +119,10 @@ export function Orcamento() {
   const [clienteUnificado, setClienteUnificado] = useState('')
   const [manterOriginais, setManterOriginais] = useState(false)
   const [duplicandoId, setDuplicandoId] = useState<string | null>(null)
+  const [observacoes, setObservacoes] = useState('')
+  const [modo, setModo] = useState<ModoOrcamento>('soma')
+  /** Orçamento em modo opções esperando o usuário dizer qual opção o cliente escolheu. */
+  const [escolhendoOpcao, setEscolhendoOpcao] = useState<{ id: string; idx: string } | null>(null)
 
   const salvosFiltrados = useMemo(() => {
     if (!filtroCliente) return salvosApi
@@ -160,8 +181,16 @@ export function Orcamento() {
       }
     })
 
-    return { linhas, total: linhas.reduce((s, l) => s + l.precoLinha, 0) }
-  }, [itens, materiais, extrasCalc, margem, tarifaKwh, impressoras])
+    const total = valorDoOrcamento(linhas.map(l => l.precoLinha), modo)
+    const precos = linhas.map(l => l.precoLinha)
+    return {
+      linhas,
+      total,
+      maior: precos.length ? Math.max(...precos) : 0,
+      menor: precos.length ? Math.min(...precos) : 0
+    }
+  }, [itens, materiais, extrasCalc, margem, tarifaKwh, impressoras, modo])
+  const modoOpcoes = modo === 'opcoes' && itens.length > 1
 
   function atualizarExtraLinha(itemId: string, linhaId: string, campo: 'extraId' | 'quantidade', valor: string) {
     setItens(lista => lista.map(it => it.id !== itemId ? it : {
@@ -191,18 +220,62 @@ export function Orcamento() {
     return e ? `${e.codigo ? e.codigo + ' ' : ''}${e.nome}` : ''
   }
 
+  function linhasDoMontador(): LinhaSaida[] {
+    return calculo.linhas.map((l, i) => ({
+      nome: l.item.nome || `Peça ${i + 1}`,
+      qtd: l.qtd,
+      valor: l.precoLinha,
+      unitario: l.precoUnitario,
+      materiais: nomesMateriais(l.item)
+    }))
+  }
+  function linhasDeSalvo(o: OrcamentoSalvoApiRow): LinhaSaida[] {
+    return o.itens.map(it => ({
+      nome: it.nome || 'Peça personalizada',
+      qtd: it.quantidade,
+      valor: it.valor,
+      unitario: it.quantidade > 0 ? it.valor / it.quantidade : it.valor,
+      materiais: ''
+    }))
+  }
+
+  function textoWhatsApp(linhas: LinhaSaida[], modoTexto: ModoOrcamento, cliente: string, obs: string) {
+    const opcoes = modoTexto === 'opcoes' && linhas.length > 1
+    const corpo = opcoes
+      ? linhas.map((l, i) => `*Opção ${i + 1}:* ${l.nome} (x${l.qtd}) — ${formatMoney(l.valor)}${l.qtd > 1 ? ` (${formatMoney(l.unitario)} cada)` : ''}`).join('\n')
+      : linhas.map(l => `• ${l.nome} (x${l.qtd}) — ${formatMoney(l.valor)}`).join('\n')
+    const fecho = opcoes
+      ? '\n\nÉ só me dizer qual opção você prefere 😊'
+      : `\n\nTotal: ${formatMoney(valorDoOrcamento(linhas.map(l => l.valor), 'soma'))}`
+    const obsTxt = obs.trim() ? `\n\nObs.: ${obs.trim()}` : ''
+    return `Olá!${cliente ? ' ' + cliente + ',' : ''} segue o orçamento${opcoes ? ' com as opções' : ''}:\n${corpo}${fecho}${obsTxt}`
+  }
+
   function enviarWhatsApp() {
-    const listaTexto = calculo.linhas.map(l => `• ${l.item.nome || 'Peça'} (x${l.qtd}) — ${formatMoney(l.precoLinha)}`).join('\n')
-    const texto = `Olá!${clienteNome ? ' ' + clienteNome + ',' : ''} segue o orçamento:\n${listaTexto}\n\nTotal: ${formatMoney(calculo.total)}`
+    const texto = textoWhatsApp(linhasDoMontador(), modo, clienteNome, observacoes)
     window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank')
   }
 
-  function gerarPdf() {
+  function abrirPdf(dados: { data: string; cliente: string; linhas: LinhaSaida[]; modo: ModoOrcamento; obs: string }) {
     const janela = window.open('', '_blank', 'width=650,height=800')
     if (!janela) return
-    const linhasHtml = calculo.linhas
-      .map(l => `<tr><td>${l.item.nome || 'Peça personalizada'}</td><td>${l.qtd}</td><td>${formatMoney(l.precoLinha)}</td></tr>`)
-      .join('')
+    const opcoes = dados.modo === 'opcoes' && dados.linhas.length > 1
+    const linhasHtml = dados.linhas.map((l, i) => `
+      <tr>
+        <td>${opcoes ? `<span class="op">Opção ${i + 1}</span>` : ''}${escaparHtml(l.nome)}</td>
+        <td>${l.qtd}</td>
+        <td>${formatMoney(l.unitario)}</td>
+        <td class="dir">${formatMoney(l.valor)}</td>
+      </tr>`).join('')
+    const valores = dados.linhas.map(l => l.valor)
+    const caixa = opcoes
+      ? `<div class="total"><div class="label">ESCOLHA UMA DAS OPÇÕES</div>
+           <div class="valor">a partir de ${formatMoney(Math.min(...valores))}</div>
+           <div class="nota">Os valores não se somam: cada opção é um orçamento completo.</div></div>`
+      : `<div class="total"><div class="label">VALOR TOTAL</div><div class="valor">${formatMoney(valorDoOrcamento(valores, 'soma'))}</div></div>`
+    const obsHtml = dados.obs.trim()
+      ? `<div class="obs"><div class="label">OBSERVAÇÕES</div><div>${escaparHtml(dados.obs.trim()).replace(/\n/g, '<br/>')}</div></div>`
+      : ''
     janela.document.write(`
       <html>
         <head>
@@ -215,25 +288,27 @@ export function Orcamento() {
             .sub { color: #64748B; font-size: 13px; margin-bottom: 28px; }
             table { width: 100%; border-collapse: collapse; margin-bottom: 24px; }
             th { text-align: left; font-size: 11px; color: #64748B; padding: 6px 0; border-bottom: 1px solid #E2E8F0; }
-            td { padding: 8px 0; border-bottom: 1px solid #E2E8F0; font-size: 14px; }
+            td { padding: 8px 6px 8px 0; border-bottom: 1px solid #E2E8F0; font-size: 14px; vertical-align: top; }
+            .dir { text-align: right; padding-right: 0; }
+            .op { display: block; font-size: 11px; font-weight: 700; color: #7C3AED; margin-bottom: 2px; }
             .total { background: #E0F9FF; border-radius: 10px; padding: 16px 20px; margin-top: 8px; }
-            .total .label { font-size: 12px; color: #64748B; font-weight: 600; }
+            .label { font-size: 12px; color: #64748B; font-weight: 600; margin-bottom: 4px; }
             .total .valor { font-size: 26px; font-weight: 800; color: #7C3AED; }
+            .nota { font-size: 12px; color: #64748B; margin-top: 4px; }
+            .obs { border: 1px solid #E2E8F0; border-radius: 10px; padding: 14px 20px; margin-top: 16px; font-size: 13px; line-height: 1.5; }
             .footer { margin-top: 40px; font-size: 11px; color: #94A3B8; }
           </style>
         </head>
         <body>
           <img class="logo" src="${window.location.origin}/logo.png" />
           <h1>DeCaires 3D — Orçamento</h1>
-          <div class="sub">${new Date().toLocaleDateString('pt-BR')}${clienteNome ? ' · ' + clienteNome : ''}</div>
+          <div class="sub">${dados.data}${dados.cliente ? ' · ' + escaparHtml(dados.cliente) : ''}</div>
           <table>
-            <tr><th>Peça</th><th>Qtd</th><th>Valor</th></tr>
+            <tr><th>${opcoes ? 'Opção' : 'Peça'}</th><th>Qtd</th><th>Valor un.</th><th class="dir">Valor</th></tr>
             ${linhasHtml}
           </table>
-          <div class="total">
-            <div class="label">VALOR TOTAL</div>
-            <div class="valor">${formatMoney(calculo.total)}</div>
-          </div>
+          ${caixa}
+          ${obsHtml}
           <div class="footer">Orçamento gerado por DeCaires 3D. Válido por 7 dias — sujeito a alteração conforme detalhes finais da peça.</div>
         </body>
       </html>
@@ -241,53 +316,26 @@ export function Orcamento() {
     janela.document.close()
     janela.focus()
     setTimeout(() => janela.print(), 300)
+  }
+
+  function gerarPdf() {
+    abrirPdf({ data: new Date().toLocaleDateString('pt-BR'), cliente: clienteNome, linhas: linhasDoMontador(), modo, obs: observacoes })
   }
 
   /** Gera o PDF direto de um orçamento salvo, sem precisar recarregar no montador. */
   function gerarPdfDeSalvo(o: OrcamentoSalvoApiRow) {
-    const janela = window.open('', '_blank', 'width=650,height=800')
-    if (!janela) return
-    const linhasHtml = o.itens
-      .map(it => `<tr><td>${it.nome || 'Peça personalizada'}</td><td>${it.quantidade}</td><td>${formatMoney(it.valor)}</td></tr>`)
-      .join('')
-    janela.document.write(`
-      <html>
-        <head>
-          <title>Orçamento</title>
-          <meta charset="utf-8" />
-          <style>
-            body { font-family: Arial, sans-serif; padding: 40px; color: #0F172A; }
-            .logo { width: 56px; height: 56px; margin-bottom: 8px; }
-            h1 { font-size: 20px; margin: 0 0 2px 0; }
-            .sub { color: #64748B; font-size: 13px; margin-bottom: 28px; }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 24px; }
-            th { text-align: left; font-size: 11px; color: #64748B; padding: 6px 0; border-bottom: 1px solid #E2E8F0; }
-            td { padding: 8px 0; border-bottom: 1px solid #E2E8F0; font-size: 14px; }
-            .total { background: #E0F9FF; border-radius: 10px; padding: 16px 20px; margin-top: 8px; }
-            .total .label { font-size: 12px; color: #64748B; font-weight: 600; }
-            .total .valor { font-size: 26px; font-weight: 800; color: #7C3AED; }
-            .footer { margin-top: 40px; font-size: 11px; color: #94A3B8; }
-          </style>
-        </head>
-        <body>
-          <img class="logo" src="${window.location.origin}/logo.png" />
-          <h1>DeCaires 3D — Orçamento</h1>
-          <div class="sub">${formatarDataBR(o.criado_em)}${o.cliente_nome ? ' · ' + o.cliente_nome : ''}</div>
-          <table>
-            <tr><th>Peça</th><th>Qtd</th><th>Valor</th></tr>
-            ${linhasHtml}
-          </table>
-          <div class="total">
-            <div class="label">VALOR TOTAL</div>
-            <div class="valor">${formatMoney(Number(o.valor_total))}</div>
-          </div>
-          <div class="footer">Orçamento gerado por DeCaires 3D. Válido por 7 dias — sujeito a alteração conforme detalhes finais da peça.</div>
-        </body>
-      </html>
-    `)
-    janela.document.close()
-    janela.focus()
-    setTimeout(() => janela.print(), 300)
+    abrirPdf({
+      data: formatarDataBR(o.criado_em), cliente: o.cliente_nome ?? '', linhas: linhasDeSalvo(o),
+      modo: o.modo === 'opcoes' ? 'opcoes' : 'soma', obs: o.observacoes ?? ''
+    })
+  }
+
+  function limparMontador() {
+    setEditandoOrcamentoId(null)
+    setClienteId('')
+    setItens([novoItem(margem)])
+    setObservacoes('')
+    setModo('soma')
   }
 
   async function salvarOrcamento() {
@@ -309,18 +357,20 @@ export function Orcamento() {
         itens: itensSalvos,
         margem: Number(margem.replace(',', '.')) || 0,
         custo_energia_hora: Number(tarifaKwh.replace(',', '.')) || 0,
-        valor_total: calculo.total
+        valor_total: calculo.total,
+        observacoes,
+        modo: modoOpcoes ? 'opcoes' : 'soma'
       }
       if (editandoOrcamentoId) await api.patch(`/api/orcamentos?id=${editandoOrcamentoId}`, payload)
       else await api.post('/api/orcamentos', payload)
       reloadSalvos()
-      setEditandoOrcamentoId(null)
-      setClienteId('')
-      setItens([novoItem(margem)])
+      limparMontador()
       alert(editandoOrcamentoId ? 'Orçamento atualizado!' : 'Orçamento salvo! Ele aparece na lista abaixo — dá pra transformar em pedido quando o cliente aprovar.')
     } catch (err) {
       console.error('[Salvar orçamento] erro:', err)
-      alert('Não deu pra salvar o orçamento — confere a conexão com o banco.')
+      const motivo = (err instanceof Error ? err.message : String(err)).slice(0, 200)
+      alert('Não deu pra salvar o orçamento.\n\nMotivo: ' + motivo
+        + (/observacoes|modo/.test(motivo) ? '\n\nRoda a migração 027 no Neon.' : ''))
     } finally {
       setSalvando(false)
     }
@@ -331,6 +381,8 @@ export function Orcamento() {
     setClienteId(o.cliente_id ?? '')
     setMargem(o.margem)
     setTarifaKwh(o.custo_energia_hora)
+    setObservacoes(o.observacoes ?? '')
+    setModo(o.modo === 'opcoes' ? 'opcoes' : 'soma')
     setItens(
       o.itens.length > 0
         ? o.itens.map(it => ({
@@ -351,7 +403,7 @@ export function Orcamento() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  async function virarPedido(orc: OrcamentoSalvoApiRow) {
+  async function virarPedido(orc: OrcamentoSalvoApiRow, opcaoIdx?: number) {
     if (!orc.cliente_id) {
       alert('Esse orçamento não tem cliente vinculado — edita ele com um cliente selecionado antes de virar pedido.')
       return
@@ -359,7 +411,9 @@ export function Orcamento() {
     setConvertendoId(orc.id)
     try {
       // Antes cada peça virava um pedido separado. Agora vira um pedido só, com vários itens.
-      const itensPedido = orc.itens.map(item => {
+      // No modo opções só a opção que o cliente escolheu vira pedido.
+      const itensEscolhidos = opcaoIdx !== undefined ? [orc.itens[opcaoIdx]] : orc.itens
+      const itensPedido = itensEscolhidos.map(item => {
         const materiaisItem = item.materiais ?? []
         return {
           id: crypto.randomUUID(),
@@ -375,19 +429,23 @@ export function Orcamento() {
       })
 
       const nomes = Array.from(new Set(
-        orc.itens.flatMap(i => (i.materiais ?? []).map(m => materiais.find(mm => mm.id === m.materialId)?.nome)).filter(Boolean)
+        itensEscolhidos.flatMap(i => (i.materiais ?? []).map(m => materiais.find(mm => mm.id === m.materialId)?.nome)).filter(Boolean)
       ))
 
       await api.post('/api/pedidos', {
         cliente_id: orc.cliente_id,
         itens: itensPedido,
         material: nomes.length > 0 ? nomes.join(' + ') : null,
-        observacoes: 'Gerado a partir de orçamento salvo',
+        observacoes: [
+          opcaoIdx !== undefined ? `Gerado a partir de orçamento salvo (opção ${opcaoIdx + 1} escolhida)` : 'Gerado a partir de orçamento salvo',
+          orc.observacoes?.trim() ? `Obs. do orçamento: ${orc.observacoes.trim()}` : ''
+        ].filter(Boolean).join(' — '),
         prazo: null,
         status: 'orcamento',
         status_pagamento: 'pendente'
       })
       await api.patch(`/api/orcamentos?id=${orc.id}`, { convertido: true })
+      setEscolhendoOpcao(null)
       reloadSalvos()
       alert('Pronto! Os itens desse orçamento agora estão em Pedidos, na coluna "Orçamento".')
     } catch (err) {
@@ -469,6 +527,10 @@ export function Orcamento() {
     const ordenados = [...selecionadosObjs].sort((a, b) => a.criado_em.localeCompare(b.criado_em))
     const todosItens = ordenados.flatMap(o => o.itens.map(it => ({ ...it, margem: it.margem ?? o.margem })))
     const base = ordenados[0]
+    // Só continua "opções" se todos os juntados já eram de opções; senão as peças somam.
+    const modoFinal: ModoOrcamento = ordenados.every(o => o.modo === 'opcoes') ? 'opcoes' : 'soma'
+    const obsFinal = ordenados.map(o => o.observacoes?.trim()).filter(Boolean).join('\n')
+    const valorFinal = valorDoOrcamento(todosItens.map(it => Number(it.valor) || 0), modoFinal)
     let criado = false
     try {
       await api.post('/api/orcamentos', {
@@ -476,7 +538,9 @@ export function Orcamento() {
         itens: todosItens,
         margem: Number(base.margem) || 0,
         custo_energia_hora: Number(base.custo_energia_hora) || 0,
-        valor_total: Math.round(totalSelecionado * 100) / 100
+        valor_total: Math.round(valorFinal * 100) / 100,
+        observacoes: obsFinal,
+        modo: modoFinal
       })
       criado = true
       const manter = manterOriginais
@@ -487,7 +551,7 @@ export function Orcamento() {
       }
       sairModoUnificar()
       reloadSalvos()
-      alert(`${ordenados.length} orçamentos unificados num só: ${todosItens.length} peça(s), total ${formatMoney(totalSelecionado)}.`
+      alert(`${ordenados.length} orçamentos unificados num só: ${todosItens.length} peça(s), ${modoFinal === 'opcoes' ? 'a partir de' : 'total'} ${formatMoney(valorFinal)}.`
         + (manter ? '\n\nOs originais foram mantidos na lista.' : ''))
     } catch (err) {
       console.error('[Unificar orçamentos] erro:', err)
@@ -510,7 +574,9 @@ export function Orcamento() {
         itens: o.itens.map(it => ({ ...it, margem: it.margem ?? o.margem })),
         margem: Number(o.margem) || 0,
         custo_energia_hora: Number(o.custo_energia_hora) || 0,
-        valor_total: Number(o.valor_total) || 0
+        valor_total: Number(o.valor_total) || 0,
+        observacoes: o.observacoes ?? '',
+        modo: o.modo === 'opcoes' ? 'opcoes' : 'soma'
       })
       reloadSalvos()
     } catch (err) {
@@ -593,7 +659,7 @@ export function Orcamento() {
             return (
               <Card key={it.id}>
                 <div className="flex justify-between items-center mb-2">
-                  <b className="text-sm">Peça {idx + 1}</b>
+                  <b className="text-sm">{modoOpcoes ? <span className="text-[var(--primary)]">Opção {idx + 1}</span> : `Peça ${idx + 1}`}</b>
                   <div className="flex items-center gap-3">
                     <span className="text-sm font-bold text-[var(--secondary)]">{formatMoney(linha?.precoLinha ?? 0)}</span>
                     {itens.length > 1 && (
@@ -735,26 +801,74 @@ export function Orcamento() {
         </div>
 
         <Card className="flex-1 min-w-[280px] sticky top-4">
-          <div className="font-bold mb-2.5">Resumo do orçamento</div>
+          <div className="flex items-center justify-between gap-2 mb-2.5 flex-wrap">
+            <div className="font-bold">Resumo do orçamento</div>
+            {itens.length > 1 && (
+              <div className="flex items-center gap-1 bg-[var(--muted)] rounded-lg p-1" role="group" aria-label="Como as peças entram no valor">
+                <button
+                  type="button"
+                  onClick={() => setModo('soma')}
+                  title="Todas as peças fazem parte do pedido e o valor soma"
+                  className={`px-2.5 py-1 rounded-md flex items-center gap-1.5 text-xs font-semibold ${modo === 'soma' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'}`}
+                >
+                  <Sigma size={13} />Somar peças
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModo('opcoes')}
+                  title="Cada peça é uma alternativa (outra quantidade, outra cor) — o cliente escolhe uma"
+                  className={`px-2.5 py-1 rounded-md flex items-center gap-1.5 text-xs font-semibold ${modo === 'opcoes' ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'}`}
+                >
+                  <ListOrdered size={13} />Opções
+                </button>
+              </div>
+            )}
+          </div>
           {calculo.linhas.map((l, i) => (
-            <div key={l.item.id} className="flex justify-between text-[13px] py-1.5 border-b border-[var(--border)]">
-              <span>{l.item.nome || `Peça ${i + 1}`} {l.qtd > 1 ? `(x${l.qtd})` : ''} {nomesMateriais(l.item) && <span className="text-[var(--muted-foreground)]">· {nomesMateriais(l.item)}</span>}</span>
-              <span>{formatMoney(l.precoLinha)}</span>
+            <div key={l.item.id} className="flex justify-between gap-3 text-[13px] py-1.5 border-b border-[var(--border)]">
+              <span>
+                {modoOpcoes && <b className="text-[var(--primary)]">Opção {i + 1}: </b>}
+                {l.item.nome || `Peça ${i + 1}`} {l.qtd > 1 ? `(x${l.qtd})` : ''} {nomesMateriais(l.item) && <span className="text-[var(--muted-foreground)]">· {nomesMateriais(l.item)}</span>}
+              </span>
+              <span className="whitespace-nowrap text-right">
+                {formatMoney(l.precoLinha)}
+                {modoOpcoes && l.qtd > 1 && <span className="block text-[11px] text-[var(--muted-foreground)]">{formatMoney(l.precoUnitario)} cada</span>}
+              </span>
             </div>
           ))}
-          <div className="bg-[var(--accent)] rounded-xl p-4 mt-3">
-            <div className="text-xs font-semibold text-[var(--muted-foreground)]">Valor total do orçamento</div>
-            <div className="text-2xl font-extrabold text-[var(--secondary)]">{formatMoney(calculo.total)}</div>
-            <div className="text-xs text-[var(--muted-foreground)] mt-1">
-              Custo total: {formatMoney(calculo.linhas.reduce((s, l) => s + (l.custoMaterial + l.custoEnergia) * l.qtd, 0))}
-              {' · '}Lucro estimado: {formatMoney(calculo.linhas.reduce((s, l) => s + l.lucroLinha, 0))}
+          {modoOpcoes ? (
+            <div className="bg-[var(--accent)] rounded-xl p-4 mt-3">
+              <div className="text-xs font-semibold text-[var(--muted-foreground)]">{itens.length} opções · o cliente escolhe uma</div>
+              <div className="text-2xl font-extrabold text-[var(--secondary)]">
+                {calculo.menor === calculo.maior ? formatMoney(calculo.menor) : <>{formatMoney(calculo.menor)} <span className="text-base font-bold text-[var(--muted-foreground)]">a</span> {formatMoney(calculo.maior)}</>}
+              </div>
+              <div className="text-xs text-[var(--muted-foreground)] mt-1">Os valores não se somam: cada opção é um orçamento completo.</div>
             </div>
+          ) : (
+            <div className="bg-[var(--accent)] rounded-xl p-4 mt-3">
+              <div className="text-xs font-semibold text-[var(--muted-foreground)]">Valor total do orçamento</div>
+              <div className="text-2xl font-extrabold text-[var(--secondary)]">{formatMoney(calculo.total)}</div>
+              <div className="text-xs text-[var(--muted-foreground)] mt-1">
+                Custo total: {formatMoney(calculo.linhas.reduce((s, l) => s + (l.custoMaterial + l.custoEnergia) * l.qtd, 0))}
+                {' · '}Lucro estimado: {formatMoney(calculo.linhas.reduce((s, l) => s + l.lucroLinha, 0))}
+              </div>
+            </div>
+          )}
+          <div className="mt-3">
+            <Label>Observações (sai no PDF e no WhatsApp)</Label>
+            <textarea
+              value={observacoes}
+              onChange={e => setObservacoes(e.target.value)}
+              rows={3}
+              placeholder="Ex: Prazo de 5 dias úteis. Frete por conta do cliente. Cores podem variar levemente."
+              className="w-full px-3 py-2 rounded-lg border border-[var(--border)] bg-[var(--muted)] text-sm text-[var(--foreground)] outline-none focus:border-[var(--primary)] resize-y"
+            />
           </div>
-          <Button variant="primary" className="w-full mt-3.5" onClick={salvarOrcamento} disabled={salvando}>
+          <Button variant="primary" className="w-full mt-2" onClick={salvarOrcamento} disabled={salvando}>
             <Save size={15} />{salvando ? 'Salvando...' : editandoOrcamentoId ? 'Atualizar orçamento' : 'Salvar orçamento'}
           </Button>
           {editandoOrcamentoId && (
-            <Button variant="ghost" className="w-full mt-2" onClick={() => { setEditandoOrcamentoId(null); setClienteId(''); setItens([novoItem(margem)]) }}>
+            <Button variant="ghost" className="w-full mt-2" onClick={limparMontador}>
               Cancelar edição
             </Button>
           )}
@@ -905,6 +1019,7 @@ export function Orcamento() {
                       <>
                         <div className="text-[13.5px] font-bold flex items-center gap-2">
                           {o.cliente_nome ?? 'Sem cliente'}
+                          {o.modo === 'opcoes' && o.itens.length > 1 && <Badge color="purple">{o.itens.length} opções</Badge>}
                           {!o.cliente_nome && !o.convertido && !modoUnificar && (
                             <button onClick={() => abrirVincularCliente(o)} className="text-[11px] font-semibold text-[var(--primary)] underline underline-offset-2">
                               vincular cliente
@@ -918,8 +1033,13 @@ export function Orcamento() {
                               ...(it.extras ?? []).map(x => rotuloExtra(x.extraId))
                             ].filter(Boolean).join(' + ')
                             return `${it.nome} (un.: ${formatMoney(it.custoUnitario ?? 0)}${usados ? ` · ${usados}` : ''})`
-                          }).join(', ')} · {formatarDataBR(o.criado_em)}
+                          }).join(o.modo === 'opcoes' ? ' | ou | ' : ', ')} · {formatarDataBR(o.criado_em)}
                         </div>
+                        {o.observacoes && (
+                          <div className="text-xs text-[var(--muted-foreground)] mt-0.5 flex items-start gap-1 italic">
+                            <StickyNote size={11} className="mt-0.5 flex-shrink-0" />{o.observacoes}
+                          </div>
+                        )}
                       </>
                     )}
                   </div>
@@ -930,9 +1050,32 @@ export function Orcamento() {
                     </div>
                   ) : (
                     <>
-                      <div className="text-sm font-bold">{formatMoney(Number(o.valor_total))}</div>
+                      <div className="text-sm font-bold text-right whitespace-nowrap">
+                        {o.modo === 'opcoes' && o.itens.length > 1 && <span className="block text-[10px] font-semibold text-[var(--muted-foreground)]">a partir de</span>}
+                        {formatMoney(Number(o.valor_total))}
+                      </div>
                       {modoUnificar ? (
                         o.convertido ? <Badge color="green">Virou pedido</Badge> : null
+                      ) : escolhendoOpcao?.id === o.id ? (
+                        <div className="flex items-center gap-2 bg-[var(--accent)] border border-[var(--primary)] rounded-lg px-2.5 py-1.5" onClick={e => e.stopPropagation()}>
+                          <span className="text-xs font-semibold text-[var(--primary)] whitespace-nowrap">Qual o cliente escolheu?</span>
+                          <select
+                            value={escolhendoOpcao.idx}
+                            onChange={e => setEscolhendoOpcao({ id: o.id, idx: e.target.value })}
+                            className="text-xs px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] max-w-[220px]"
+                          >
+                            <option value="">Selecione...</option>
+                            {o.itens.map((it, i) => <option key={i} value={i}>Opção {i + 1} — {it.nome} ({formatMoney(it.valor)})</option>)}
+                          </select>
+                          <button onClick={() => setEscolhendoOpcao(null)} className="text-xs font-semibold px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)]">Cancelar</button>
+                          <button
+                            disabled={escolhendoOpcao.idx === '' || convertendoId === o.id}
+                            onClick={() => virarPedido(o, Number(escolhendoOpcao.idx))}
+                            className="text-xs font-semibold px-2 py-1 rounded bg-[var(--primary)] text-[var(--primary-foreground)] disabled:opacity-40 whitespace-nowrap"
+                          >
+                            {convertendoId === o.id ? 'Convertendo...' : 'Virar pedido'}
+                          </button>
+                        </div>
                       ) : confirmandoId === o.id ? (
                         <InlineConfirm onCancel={() => setConfirmandoId(null)} onConfirm={() => excluirSalvo(o.id)} />
                       ) : o.convertido ? (
@@ -947,7 +1090,11 @@ export function Orcamento() {
                         </div>
                       ) : (
                         <div className="flex items-center gap-2">
-                          <Button variant="ghost" onClick={() => virarPedido(o)} disabled={convertendoId === o.id}>
+                          <Button
+                            variant="ghost"
+                            onClick={() => (o.modo === 'opcoes' && o.itens.length > 1 ? setEscolhendoOpcao({ id: o.id, idx: '' }) : virarPedido(o))}
+                            disabled={convertendoId === o.id}
+                          >
                             <PackageCheck size={14} />{convertendoId === o.id ? 'Convertendo...' : 'Virar pedido'}
                           </Button>
                           <button onClick={() => gerarPdfDeSalvo(o)} title="Gerar PDF" className="w-7 h-7 rounded flex items-center justify-center text-[var(--muted-foreground)] hover:bg-[var(--muted)]">
