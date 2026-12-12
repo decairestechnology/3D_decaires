@@ -7,16 +7,20 @@ interface ModalProps {
   title: string
   children: ReactNode
   footer?: ReactNode
+  /** Largura da janela (padrão: md). */
+  largura?: 'md' | 'lg' | 'xl'
 }
 
-export function Modal({ open, onClose, title, children, footer }: ModalProps) {
+const larguras = { md: 'max-w-md', lg: 'max-w-2xl', xl: 'max-w-4xl' }
+
+export function Modal({ open, onClose, title, children, footer, largura = 'md' }: ModalProps) {
   if (!open) return null
   return (
     <div
       className="fixed inset-0 bg-black/40 flex items-center justify-center z-50"
       onClick={e => { if (e.target === e.currentTarget) onClose() }}
     >
-      <div className="bg-[var(--card)] rounded-2xl shadow-2xl w-full max-w-md max-h-[88vh] overflow-y-auto">
+      <div className={`bg-[var(--card)] rounded-2xl shadow-2xl w-full ${larguras[largura]} max-h-[88vh] overflow-y-auto mx-4`}>
         <div className="flex justify-between items-center px-5 py-4 border-b border-[var(--border)] sticky top-0 bg-[var(--card)]">
           <h3 className="m-0 text-base font-bold">{title}</h3>
           <button
