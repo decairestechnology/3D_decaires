@@ -161,18 +161,78 @@ async function rodarAutomacoes(pedidoId: string, statusNovo: string) {
     await sql`UPDATE pedidos SET produto_gerado = true WHERE id = ${pedidoId}`
   }
 
-  // ---- Receita automática no Financeiro (só uma vez, e só se não for produção interna)
-  if (!p.receita_lancada && !producaoInterna && Number(p.valor) > 0) {
+}
+
+/**
+ * Quanto do pedido o cliente já pagou, pelos campos de pagamento.
+ * pago = tudo; parcial = o valor informado (até o total); pendente = nada.
+ */
+/** Data AAAA-MM-DD, venha o DATE do banco como texto ou como objeto Date. */
+function isoData(v: unknown): string | null {
+  if (!v) return null
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v.toISOString().slice(0, 10)
+  const t = String(v).slice(0, 10)
+  return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : null
+}
+
+function valorRecebido(p: { valor: string | number; status_pagamento?: string | null; valor_pago?: string | number | null }): number {
+  const total = Number(p.valor) || 0
+  if (p.status_pagamento === 'pago') return total
+  if (p.status_pagamento === 'parcial') return Math.min(Math.max(Number(p.valor_pago) || 0, 0), total)
+  return 0
+}
+
+/**
+ * Deixa a receita do pedido no Financeiro igual ao que o cliente já pagou.
+ * Antes a receita entrava cheia na entrega, mesmo sem pagamento — o caixa
+ * ficava maior do que era e o "a receber" contava o mesmo valor de novo.
+ * Agora: pagou um sinal, entra o sinal; pagou o resto, entra o resto.
+ */
+async function sincronizarReceita(pedidoId: string) {
+  const [p] = await sql`
+    SELECT p.id, p.numero, p.valor, p.status, p.status_pagamento, p.valor_pago, p.data_pagamento, c.nome AS cliente_nome
+    FROM pedidos p LEFT JOIN clientes c ON c.id = p.cliente_id
+    WHERE p.id = ${pedidoId}
+  `
+  if (!p) return
+  // Produção pro estoque próprio não é venda.
+  if ((p.cliente_nome ?? '').toLowerCase().trim() === 'decaires 3d') return
+
+  const recebido = Math.round(valorRecebido({ valor: p.valor, status_pagamento: p.status_pagamento, valor_pago: p.valor_pago }) * 100) / 100
+  const [{ lancado }] = await sql`
+    SELECT COALESCE(SUM(valor), 0) AS lancado FROM lancamentos_financeiros
+    WHERE pedido_id = ${pedidoId} AND tipo = 'receita'
+  `
+  const diferenca = Math.round((recebido - Number(lancado)) * 100) / 100
+  if (Math.abs(diferenca) < 0.01) return
+
+  const hoje = new Date().toISOString().slice(0, 10)
+  const data = isoData(p.data_pagamento) ?? hoje
+  const quem = p.cliente_nome ?? 'cliente'
+
+  if (diferenca > 0) {
+    // O resto de um pedido que já tinha sinal foi pago agora, não na data do sinal.
+    const dataLanc = Number(lancado) > 0 ? hoje : data
+    const parte = recebido < Number(p.valor) ? 'Pagamento parcial' : Number(lancado) > 0 ? 'Restante' : 'Venda'
     await sql`
       INSERT INTO lancamentos_financeiros (data, descricao, tipo, valor, categoria, pedido_id)
-      VALUES (
-        ${new Date().toISOString().slice(0, 10)},
-        ${`Venda — ${cliente?.nome ?? 'cliente'} (pedido #${p.numero})`},
-        'receita', ${p.valor}, 'vendas', ${pedidoId}
-      )
+      VALUES (${dataLanc}, ${`${parte} — ${quem} (pedido #${p.numero})`}, 'receita', ${diferenca}, 'vendas', ${pedidoId})
     `
-    await sql`UPDATE pedidos SET receita_lancada = true WHERE id = ${pedidoId}`
+  } else {
+    // O pagamento foi corrigido pra menos: refaz a receita do pedido com o valor certo,
+    // mantendo a data do primeiro lançamento.
+    const [primeiro] = await sql`
+      SELECT MIN(data) AS data FROM lancamentos_financeiros WHERE pedido_id = ${pedidoId} AND tipo = 'receita'
+    `
+    await sql`DELETE FROM lancamentos_financeiros WHERE pedido_id = ${pedidoId} AND tipo = 'receita'`
+    if (recebido > 0) {
+      await sql`
+        INSERT INTO lancamentos_financeiros (data, descricao, tipo, valor, categoria, pedido_id)
+        VALUES (${isoData(primeiro?.data) ?? data}, ${`Venda — ${quem} (pedido #${p.numero})`}, 'receita', ${recebido}, 'vendas', ${pedidoId})
+      `
+    }
   }
+  await sql`UPDATE pedidos SET receita_lancada = ${recebido > 0} WHERE id = ${pedidoId}`
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -231,6 +291,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // Pedido pode ser criado já como "Em produção" ou "Entregue" — roda as
     // automações na hora, senão o estoque e o financeiro não acompanham.
     await rodarAutomacoes(novo.id, novo.status)
+    await sincronizarReceita(novo.id)
     const [comAutomacao] = await sql`SELECT * FROM pedidos WHERE id = ${novo.id}`
     return res.status(201).json(comAutomacao ?? novo)
   }
@@ -289,6 +350,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     // Estoque, produto pronto e receita — mesma lógica usada no POST.
     if (status) await rodarAutomacoes(id, status)
+    // Pagamento pode ter mudado mesmo sem mudar a fase: a receita acompanha.
+    await sincronizarReceita(id)
 
     return res.status(200).json(atualizado)
   }
