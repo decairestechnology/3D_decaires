@@ -104,13 +104,15 @@ export function Financeiro() {
   const saldoCaixa = pagos.reduce((s, l) => s + (l.tipo === 'receita' ? l.valor : -l.valor), 0) + transferenciasCaixa
   const patrimonio = saldoCaixa + totalInvestido
 
-  /** Quanto os clientes ainda devem — mesmo cálculo do Dashboard (src/lib/financeiro.ts). */
-  const receberInfo = calcularAReceber(pedidosApi, pendentes.filter(l => l.tipo === 'receita').reduce((s, l) => s + l.valor, 0))
+  /** Quanto os clientes ainda devem dos pedidos — mesmo cálculo do Dashboard (src/lib/financeiro.ts). */
+  const receberInfo = calcularAReceber(pedidosApi)
   const aReceber = receberInfo.total
+  /** Receitas lançadas à mão como "vou receber": não são pedidos, mas entram no caixa projetado. */
+  const receitasPendentes = pendentes.filter(l => l.tipo === 'receita').reduce((s, l) => s + l.valor, 0)
   const despesasPendentes = pendentes.filter(l => l.tipo === 'despesa')
   const aPagar = despesasPendentes.reduce((s, l) => s + l.valor, 0)
   const vencidas = despesasPendentes.filter(l => diasAte(l.vencimento) < 0)
-  const caixaProjetado = saldoCaixa + aReceber - aPagar
+  const caixaProjetado = saldoCaixa + aReceber + receitasPendentes - aPagar
 
   function recarregarTudo() {
     reload(); reloadInv(); reloadMov(); reloadCat()
@@ -330,7 +332,7 @@ export function Financeiro() {
           <div className="text-xs font-semibold text-[var(--muted-foreground)] flex items-center gap-1.5 mb-2"><Clock size={14} />A receber</div>
           <div className="text-2xl font-extrabold text-amber-600"><Money value={aReceber} /></div>
           <div className="text-xs text-[var(--muted-foreground)] mt-1">
-            {receberInfo.pedidosEmAberto} pedido(s){receberInfo.deLancamentos > 0 ? ` + ${formatMoney(receberInfo.deLancamentos)} lançados` : ''}
+            de {receberInfo.pedidosEmAberto} pedido(s) — orçamento não conta
           </div>
         </Card>
         <Card className="flex-1 min-w-[190px] cursor-pointer" onClick={() => setAba('contas')}>
