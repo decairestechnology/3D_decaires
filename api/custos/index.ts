@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { neon } from '@neondatabase/serverless'
+import { exigirLogin } from '../_lib/auth.js'
 
 if (!process.env.DATABASE_URL) {
   // eslint-disable-next-line no-console
@@ -17,6 +18,8 @@ function pegarParam(req: VercelRequest, nome: string): string | undefined {
 // ou ?tipo=codigos (prefixos de código cadastrados em Configurações)
 // Feito assim pra não estourar o limite de 12 funções serverless do plano Hobby da Vercel.
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  // Só quem está logado no sistema usa a API (ver api/_lib/auth.ts)
+  if (!(await exigirLogin(req, res))) return
   res.setHeader('Cache-Control', 'no-store')
   const id = pegarParam(req, 'id')
   const tipo = pegarParam(req, 'tipo') ?? 'extras'
