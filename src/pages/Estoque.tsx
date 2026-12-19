@@ -1,5 +1,5 @@
-import { useMemo, useState, FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useState, FormEvent } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import {
   Plus, AlertTriangle, Trash2, Boxes, Banknote, TrendingUp, Pencil, RefreshCw, Tag, Search, ShoppingCart,
   PackagePlus, Clock, MessageCircle, CalendarPlus, CheckCircle2, Flame, Layers, ArrowRight
@@ -85,6 +85,20 @@ export function Estoque() {
   const { data: pedidosApi } = useApi<PedidoConsumo[]>('/api/pedidos', [])
   const { data: extrasApi } = useApi<ExtraApiRow[]>('/api/custos?tipo=extras', [])
   const catalogoApi = catalogoData.filter(p => p.ativo)
+  // Veio do Catálogo ("Produzir pro estoque"): abre o cadastro de produto pronto já preenchido.
+  const location = useLocation()
+  const estadoNav = location.state as { novoPronto?: string; custo?: number | null } | null
+  const [prontoPendente, setProntoPendente] = useState<string | null>(() => estadoNav?.novoPronto ?? null)
+  useEffect(() => {
+    if (!prontoPendente || catalogoData.length === 0 || matApi.length === 0) return
+    setAba('produtos'); setFormProduto(formProdutoVazio); setModalOpen(true)
+    aplicarCatalogo(prontoPendente)
+    // custo completo (filamento + energia + falhas + desgaste...) que o Catálogo calculou
+    const custoCompleto = estadoNav?.custo
+    if (custoCompleto && custoCompleto > 0) setFormProduto(f => ({ ...f, custo_unitario: custoCompleto.toFixed(2).replace('.', ',') }))
+    setProntoPendente(null); window.history.replaceState({}, '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prontoPendente, catalogoData, matApi])
 
   const matVazio = !matLoading && !matError && matApi.length === 0
   const materiais = useMemo(() => matApi.map(m => ({
