@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { neon } from '@neondatabase/serverless'
+import { exigirLogin } from '../_lib/auth.js'
 
 if (!process.env.DATABASE_URL) {
   // eslint-disable-next-line no-console
@@ -44,6 +45,8 @@ function numero(v: unknown): number {
 //   movimentos     aplicações, resgates e rendimentos
 //   categorias     categorias financeiras cadastráveis
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  // Só quem está logado no sistema usa a API (ver api/_lib/auth.ts)
+  if (!(await exigirLogin(req, res))) return
   res.setHeader('Cache-Control', 'no-store')
   const id = param(req, 'id')
   const recurso = param(req, 'recurso') ?? 'lancamentos'
