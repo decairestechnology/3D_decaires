@@ -12,6 +12,7 @@ import { useApi } from '@/lib/useApi'
 import { api } from '@/lib/api'
 import { formatarDataBR } from '@/lib/date'
 import { StatusPedido } from '@/types'
+import { carregarPreferencias } from '@/lib/settings'
 import { hojeLocal } from '@/lib/financeiro'
 import { saldoPedido, prazoAtrasado, devedoresPorCliente, linkWhatsApp, mensagemCobranca } from '@/lib/pedidos'
 
@@ -200,7 +201,7 @@ export function Pedidos() {
   const totalReceber = devedores.reduce((s, d) => s + d.total, 0)
   const pedidosDevendo = devedores.reduce((s, d) => s + d.pedidos.length, 0)
   function cobrar(d: (typeof devedores)[number]) {
-    window.open(linkWhatsApp(d.contato, mensagemCobranca(d)), '_blank')
+    window.open(linkWhatsApp(d.contato, mensagemCobranca(d, carregarPreferencias().empresa)), '_blank')
   }
   function cobrarPedido(p: PedidoApiRow) {
     const falta = saldoPedido(p)
