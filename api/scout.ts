@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 import { neon } from '@neondatabase/serverless'
+import { exigirLogin } from './_lib/auth.js'
 
 if (!process.env.DATABASE_URL) {
   // eslint-disable-next-line no-console
@@ -57,6 +58,8 @@ async function buscarContexto() {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  // Só quem está logado no sistema usa a API (ver api/_lib/auth.ts)
+  if (!(await exigirLogin(req, res))) return
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Método não permitido' })
   }
