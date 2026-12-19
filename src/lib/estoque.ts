@@ -145,15 +145,15 @@ export interface ItemCompra {
  * Lista de compras: abaixo do alerta (descontando o reservado) ou acabando em menos de 14 dias.
  * Sugere rolos inteiros pra cobrir 30 dias de consumo + o alerta + o reservado.
  */
-export function listaDeCompras(materiais: MaterialEstoque[], consumo: Record<string, ConsumoMaterial>): ItemCompra[] {
+export function listaDeCompras(materiais: MaterialEstoque[], consumo: Record<string, ConsumoMaterial>, diasAviso = DIAS_AVISO_ACABANDO, diasCobertura = DIAS_COBERTURA_COMPRA): ItemCompra[] {
   const itens: ItemCompra[] = []
   materiais.forEach(m => {
     const c = consumo[m.id]
     if (!c) return
     const baixo = nivelMaterial(m, c.livreG) === 'baixo'
-    const acabando = c.diasRestantes !== null && c.diasRestantes < DIAS_AVISO_ACABANDO
+    const acabando = c.diasRestantes !== null && c.diasRestantes < diasAviso
     if (!baixo && !acabando) return
-    const precisa = alertaEfetivo(m) + c.porDiaG * DIAS_COBERTURA_COMPRA - c.livreG
+    const precisa = alertaEfetivo(m) + c.porDiaG * diasCobertura - c.livreG
     const cap = m.capacidadeG > 0 ? m.capacidadeG : 1000
     const rolos = Math.max(1, Math.ceil(precisa / cap))
     const motivo = c.livreG <= 0
