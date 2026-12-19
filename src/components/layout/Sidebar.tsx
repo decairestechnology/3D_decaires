@@ -1,4 +1,5 @@
 import { NavLink } from 'react-router-dom'
+import { nomeEmpresa } from '@/lib/settings'
 import {
   LayoutDashboard, Calendar, Package, Calculator, Users, Boxes,
   Wallet, BarChart2, Wrench, Settings, ChevronLeft, Tag, Receipt
@@ -42,7 +43,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
         <img src="/logo.png" alt="DeCaires" className={`${collapsed ? 'w-10 h-10' : 'w-[72px] h-[72px]'} object-contain flex-shrink-0 transition-all`} />
         {!collapsed && (
           <div>
-            <div className="font-bold text-[15px] leading-tight">DeCaires 3D</div>
+            <div className="font-bold text-[15px] leading-tight">{nomeEmpresa()}</div>
             <div className="text-[11px] text-[var(--muted-foreground)] font-semibold">Gestão</div>
           </div>
         )}
