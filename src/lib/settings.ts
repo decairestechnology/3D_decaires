@@ -28,6 +28,10 @@ export interface Preferencias {
   limiteMei: string
   /** @deprecated Campo antigo (R$/hora). Mantido só pra migrar quem já tinha valor salvo. */
   custoEnergiaPadrao?: string
+  /** Somar o custo fixo do mês (aluguel, internet...) no custo das peças, por hora de impressão. */
+  incluirCustoFixo?: boolean
+  /** R$ por hora de impressão (calculado na página Custos: fixo do mês ÷ horas/mês). */
+  custoFixoHora?: string
 }
 
 const CHAVE = 'decaires-preferencias'
@@ -48,7 +52,9 @@ const padrao: Preferencias = {
   ],
   canalPadrao: 'direto',
   repassarTaxa: true,
-  limiteMei: '81000'
+  limiteMei: '81000',
+  incluirCustoFixo: false,
+  custoFixoHora: '0'
 }
 
 export function carregarPreferencias(): Preferencias {
