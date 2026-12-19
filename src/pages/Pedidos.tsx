@@ -141,16 +141,25 @@ export function Pedidos() {
   const hoje = hojeLocal()
 
   // Atalhos vindos de outras telas: abrir novo pedido (já com o cliente), abrir um pedido, ou já filtrar.
-  const estadoNav = location.state as { abrirModal?: boolean; clienteId?: string; filtro?: FiltroPedidos; abrirPedido?: string } | null
+  const estadoNav = location.state as { abrirModal?: boolean; clienteId?: string; filtro?: FiltroPedidos; abrirPedido?: string; catalogoId?: string } | null
+  const [catalogoPendente, setCatalogoPendente] = useState<string | null>(null)
   useEffect(() => {
     if (!estadoNav) return
     if (estadoNav.filtro) setFiltro(estadoNav.filtro)
     if (estadoNav.abrirModal) {
       abrirNovo(estadoNav.clienteId)
+      if (estadoNav.catalogoId) setCatalogoPendente(estadoNav.catalogoId)
       window.history.replaceState({}, '')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.state])
+  // Veio do Catálogo ("Novo pedido"): preenche o 1º item com o produto assim que o catálogo carregar.
+  useEffect(() => {
+    if (!catalogoPendente || catalogoApi.length === 0 || itens.length === 0) return
+    aplicarCatalogo(itens[0].id, catalogoPendente)
+    setCatalogoPendente(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalogoPendente, catalogoApi, itens])
   useEffect(() => {
     if (!estadoNav?.abrirPedido || data.length === 0) return
     const p = data.find(x => x.id === estadoNav.abrirPedido)
@@ -747,7 +756,7 @@ export function Pedidos() {
 
         <Label>Status do pedido</Label>
         <Select value={form.status} onChange={e => setForm(f => ({ ...f, status: e.target.value as StatusPedido }))}>
-          <option value="orcamento">Orçamento</option>
+          <option value="orcamento">Pedido realizado</option>
           <option value="producao">Em produção</option>
           <option value="pronto">Pronto</option>
           <option value="entregue">Entregue</option>
