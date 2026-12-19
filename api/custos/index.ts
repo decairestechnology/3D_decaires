@@ -21,11 +21,34 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const id = pegarParam(req, 'id')
   const tipo = pegarParam(req, 'tipo') ?? 'extras'
 
-  if (tipo !== 'extras' && tipo !== 'operacionais' && tipo !== 'codigos') {
-    return res.status(400).json({ error: 'tipo inválido — use "extras", "operacionais" ou "codigos"' })
+  if (tipo !== 'extras' && tipo !== 'operacionais' && tipo !== 'codigos' && tipo !== 'config') {
+    return res.status(400).json({ error: 'tipo inválido — use "extras", "operacionais", "codigos" ou "config"' })
   }
 
   try {
+    // ---- Configurações do sistema (Markup, tarifa, dados da empresa...) — iguais no PC e no celular
+    if (tipo === 'config') {
+      const chave = String(pegarParam(req, 'chave') ?? req.body?.chave ?? '').trim()
+      if (!/^[a-z_]{2,40}$/.test(chave)) return res.status(400).json({ error: 'chave inválida' })
+      if (req.method === 'GET') {
+        const [linha] = await sql`SELECT valor, atualizado_em FROM configuracoes WHERE chave = ${chave}`
+        return res.status(200).json({ valor: linha?.valor ?? null, atualizado_em: linha?.atualizado_em ?? null })
+      }
+      if (req.method === 'POST') {
+        const valor = req.body?.valor
+        if (!valor || typeof valor !== 'object') return res.status(400).json({ error: 'valor inválido' })
+        const json = JSON.stringify(valor)
+        if (json.length > 100000) return res.status(413).json({ error: 'configuração grande demais' })
+        const [linha] = await sql`
+          INSERT INTO configuracoes (chave, valor, atualizado_em) VALUES (${chave}, ${json}::jsonb, now())
+          ON CONFLICT (chave) DO UPDATE SET valor = EXCLUDED.valor, atualizado_em = now()
+          RETURNING atualizado_em
+        `
+        return res.status(200).json({ ok: true, atualizado_em: linha.atualizado_em })
+      }
+      return res.status(405).json({ error: 'Método não permitido' })
+    }
+
     if (tipo === 'codigos') {
       if (req.method === 'GET') {
         const linhas = await sql`SELECT * FROM tipos_codigo ORDER BY prefixo`
