@@ -16,11 +16,11 @@ import { useApi } from '@/lib/useApi'
 import { api } from '@/lib/api'
 import { formatarDataBR } from '@/lib/date'
 import { hojeLocal, motivoErro } from '@/lib/financeiro'
-import { carregarPreferencias, salvarPreferencias } from '@/lib/settings'
+import { carregarPreferencias, salvarPreferencias, nomeEmpresa, prazo } from '@/lib/settings'
 import { linkWhatsApp } from '@/lib/pedidos'
 import {
   MaterialEstoque, PedidoConsumo, calcularConsumo, listaDeCompras, nivelMaterial, precoMedioAposCompra,
-  resumoPerdas, corDoMaterial, tipoDoMaterial, NivelEstoque, DIAS_JANELA_CONSUMO, DIAS_COBERTURA_COMPRA
+  resumoPerdas, corDoMaterial, tipoDoMaterial, NivelEstoque, DIAS_JANELA_CONSUMO
 } from '@/lib/estoque'
 
 interface MaterialApiRow { id: string; nome: string; preco_kg: string; estoque_g: string; capacidade_g: string; alerta_estoque_g: string | null; marca: string | null; codigo?: string | null }
@@ -111,7 +111,7 @@ export function Estoque() {
 
   // ---- contas
   const consumo = useMemo(() => calcularConsumo(materiais as MaterialEstoque[], pedidosApi, perdasApi, hoje), [materiais, pedidosApi, perdasApi, hoje])
-  const compras = useMemo(() => listaDeCompras(materiais as MaterialEstoque[], consumo), [materiais, consumo])
+  const compras = useMemo(() => listaDeCompras(materiais as MaterialEstoque[], consumo, prazo('estoqueAcabando'), prazo('coberturaCompra')), [materiais, consumo])
   const extrasBaixos = extrasApi
     .map(e => ({ ...e, saldo: Number(e.quantidade) - Number(e.quantidade_usada), alerta: Number(e.alerta_estoque_baixo) }))
     .filter(e => e.alerta > 0 && e.saldo <= e.alerta)
@@ -270,7 +270,7 @@ export function Estoque() {
   function textoLista() {
     const linhas = compras.map(c => `• ${c.material.nome}${c.material.marca ? ` (${c.material.marca})` : ''}: ${c.rolos} rolo${c.rolos > 1 ? 's' : ''} de ${g2txt(c.material.capacidadeG)} — ~${formatMoney(c.custoEstimado)}`)
     const extras = extrasBaixos.map(e => `• ${e.nome}: repor (tem ${e.saldo} ${e.unidade})`)
-    return ['🛒 Lista de compras — DeCaires 3D', '', ...(linhas.length ? ['Filamentos:', ...linhas] : []), ...(extras.length ? ['', 'Extras:', ...extras] : []),
+    return [`🛒 Lista de compras — ${nomeEmpresa()}`, '', ...(linhas.length ? ['Filamentos:', ...linhas] : []), ...(extras.length ? ['', 'Extras:', ...extras] : []),
       '', `Total estimado (filamentos): ${formatMoney(totalCompra)}`].join('\n')
   }
   async function agendarCompra() {
@@ -447,7 +447,7 @@ export function Estoque() {
             <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between flex-wrap gap-2">
               <div>
                 <div className="text-[13.5px] font-bold flex items-center gap-1.5"><ShoppingCart size={15} className="text-[var(--primary)]" />Filamentos pra comprar</div>
-                <div className="text-[11.5px] text-[var(--muted-foreground)]">Abaixo do alerta (já descontando o que está separado pra pedidos) ou acabando em menos de 14 dias. A sugestão cobre {DIAS_COBERTURA_COMPRA} dias de uso.</div>
+                <div className="text-[11.5px] text-[var(--muted-foreground)]">Abaixo do alerta (já descontando o que está separado pra pedidos) ou acabando em menos de {prazo('estoqueAcabando')} dias. A sugestão cobre {prazo('coberturaCompra')} dias de uso.</div>
               </div>
               {compras.length > 0 && (
                 <div className="flex gap-2">
