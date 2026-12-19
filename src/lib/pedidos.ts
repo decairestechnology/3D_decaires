@@ -71,7 +71,7 @@ export function linkWhatsApp(contato: string | null | undefined, texto: string):
 }
 
 /** Mensagem educada de cobrança, com cada pedido e o total. */
-export function mensagemCobranca(d: Pick<DevedorCliente, 'nome' | 'total' | 'pedidos'>): string {
+export function mensagemCobranca(d: Pick<DevedorCliente, 'nome' | 'total' | 'pedidos'>, empresa: { nome?: string; pix?: string } = {}): string {
   const primeiro = d.nome.trim().split(/\s+/)[0]
   const linhas = d.pedidos.map(p => `• Pedido ${p.numero ? '#' + p.numero + ' — ' : ''}${p.peca}: ${formatMoney(p.falta)}`)
   return [
@@ -81,8 +81,9 @@ export function mensagemCobranca(d: Pick<DevedorCliente, 'nome' | 'total' | 'ped
     ...linhas,
     '',
     d.pedidos.length > 1 ? `Total: ${formatMoney(d.total)}` : '',
+    empresa.pix?.trim() ? `Pix: ${empresa.pix.trim()}` : '',
     'Qualquer dúvida é só me chamar. Obrigado!',
-    '— DeCaires 3D'
+    `— ${empresa.nome?.trim() || 'DeCaires 3D'}`
   ].filter((l, i, arr) => !(l === '' && arr[i - 1] === '')).join('\n')
 }
 
