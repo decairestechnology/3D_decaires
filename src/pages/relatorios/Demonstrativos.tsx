@@ -6,7 +6,7 @@ import { Select, Input, Label } from '@/components/ui/Input'
 import { formatMoney } from '@/components/ui/Money'
 import { useApi } from '@/lib/useApi'
 import { formatarDataBR } from '@/lib/date'
-import { carregarPreferencias, salvarPreferencias, numeroBR } from '@/lib/settings'
+import { carregarPreferencias, salvarPreferencias, numeroBR, nomeEmpresa } from '@/lib/settings'
 import { LancamentoApiRow, MovimentoApiRow, CategoriaFinanceira, categoriasPadrao, hojeLocal, normalizarLancamento } from '@/lib/financeiro'
 import {
   LancDemo, MovDemo, LinhaDemo, montarDre, montarDfc, montarBalanco, montarMei, grupoDe
@@ -192,9 +192,9 @@ export function Demonstrativos() {
         .rodape { margin-top: 28px; font-size: 10.5px; color: #94A3B8; }
       </style></head><body>
         <img class="logo" src="${window.location.origin}/logo.png" />
-        <h1>DeCaires 3D — ${titulo}</h1><div class="sub">${sub}</div>
+        <h1>${nomeEmpresa()} — ${titulo}</h1><div class="sub">${sub}</div>
         ${corpo}
-        <div class="rodape">Demonstrativo gerencial gerado pelo sistema DeCaires 3D em ${formatarDataBR(hoje)}, a partir dos lançamentos registrados. Não substitui as demonstrações elaboradas por contador.</div>
+        <div class="rodape">Demonstrativo gerencial gerado pelo sistema de gestão da ${nomeEmpresa()} em ${formatarDataBR(hoje)}, a partir dos lançamentos registrados. Não substitui as demonstrações elaboradas por contador.</div>
       </body></html>`)
     janela.document.close(); janela.focus()
     setTimeout(() => janela.print(), 300)
