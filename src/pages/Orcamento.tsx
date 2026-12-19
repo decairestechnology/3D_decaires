@@ -370,7 +370,9 @@ export function Orcamento() {
       ? '\n\nÉ só me dizer qual opção você prefere 😊'
       : `\n\nTotal: ${formatMoney(valorDoOrcamento(linhas.map(l => l.valor), 'soma'))}`
     const obsTxt = obs.trim() ? `\n\nObs.: ${obs.trim()}` : ''
-    return `Olá!${cliente ? ' ' + cliente + ',' : ''} segue o orçamento${opcoes ? ' com as opções' : ''}:\n${corpo}${fecho}${obsTxt}`
+    const emp = carregarPreferencias().empresa
+    const assinatura = `\n\n— ${emp.nome.trim() || 'DeCaires 3D'}${emp.instagram.trim() ? ` · ${emp.instagram.trim()}` : ''}`
+    return `Olá!${cliente ? ' ' + cliente + ',' : ''} segue o orçamento${opcoes ? ' com as opções' : ''}:\n${corpo}${fecho}${obsTxt}${assinatura}`
   }
 
   function enviarWhatsApp() {
@@ -381,6 +383,12 @@ export function Orcamento() {
   function abrirPdf(dados: { data: string; cliente: string; linhas: LinhaSaida[]; modo: ModoOrcamento; obs: string }) {
     const janela = window.open('', '_blank', 'width=650,height=800')
     if (!janela) return
+    const emp = carregarPreferencias().empresa
+    const nomeEmp = escaparHtml(emp.nome.trim() || 'DeCaires 3D')
+    const contato = [emp.telefone, emp.email, emp.instagram, emp.endereco].map(x => x.trim()).filter(Boolean).map(escaparHtml).join(' · ')
+    const doc = emp.documento.trim() ? `CNPJ ${escaparHtml(emp.documento.trim())}` : ''
+    const validade = Math.max(1, Math.round(numeroBR(emp.validadeOrcamentoDias) || 7))
+    const pixHtml = emp.pix.trim() ? `<div class="pix"><b>Pix:</b> ${escaparHtml(emp.pix.trim())}</div>` : ''
     const opcoes = dados.modo === 'opcoes' && dados.linhas.length > 1
     const linhasHtml = dados.linhas.map((l, i) => `
       <tr>
@@ -419,11 +427,14 @@ export function Orcamento() {
             .nota { font-size: 12px; color: #64748B; margin-top: 4px; }
             .obs { border: 1px solid #E2E8F0; border-radius: 10px; padding: 14px 20px; margin-top: 16px; font-size: 13px; line-height: 1.5; }
             .footer { margin-top: 40px; font-size: 11px; color: #94A3B8; }
+            .contato { color: #64748B; font-size: 12px; margin-bottom: 2px; }
+            .pix { margin-top: 16px; font-size: 13px; padding: 10px 14px; background: #F1F5F9; border-radius: 8px; }
           </style>
         </head>
         <body>
           <img class="logo" src="${window.location.origin}/logo.png" />
-          <h1>DeCaires 3D — Orçamento</h1>
+          <h1>${nomeEmp} — Orçamento</h1>
+          ${contato || doc ? `<div class="contato">${[contato, doc].filter(Boolean).join(' · ')}</div>` : ''}
           <div class="sub">${dados.data}${dados.cliente ? ' · ' + escaparHtml(dados.cliente) : ''}</div>
           <table>
             <tr><th>${opcoes ? 'Opção' : 'Peça'}</th><th>Qtd</th><th>Valor un.</th><th class="dir">Valor</th></tr>
@@ -431,7 +442,8 @@ export function Orcamento() {
           </table>
           ${caixa}
           ${obsHtml}
-          <div class="footer">Orçamento gerado por DeCaires 3D. Válido por 7 dias — sujeito a alteração conforme detalhes finais da peça.</div>
+          ${pixHtml}
+          <div class="footer">Orçamento gerado por ${nomeEmp}. Válido por ${validade} dia${validade > 1 ? 's' : ''} — sujeito a alteração conforme detalhes finais da peça.</div>
         </body>
       </html>
     `)
