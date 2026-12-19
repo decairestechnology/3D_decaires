@@ -14,13 +14,13 @@ import { formatMoney } from '@/components/ui/Money'
 import { EstadoVazio } from '@/components/ui/EstadoVazio'
 import { useApi } from '@/lib/useApi'
 import { api } from '@/lib/api'
-import { carregarPreferencias, desgastePorHora, numeroBR } from '@/lib/settings'
+import { carregarPreferencias, desgastePorHora, numeroBR, prazo } from '@/lib/settings'
 import { calcularCusto, margemReal } from '@/lib/custo'
 import { hojeLocal, motivoErro } from '@/lib/financeiro'
 import { formatarDataBR } from '@/lib/date'
 import { textoHaDias, diasDesde } from '@/lib/pedidos'
 import {
-  custoAtual, markupEfetivo, precoParaMarkup, lucroNoCanal, vendasPorProduto, situacaoPreco, SituacaoPreco, DIAS_PARADO
+  custoAtual, markupEfetivo, precoParaMarkup, lucroNoCanal, vendasPorProduto, situacaoPreco, SituacaoPreco
 } from '@/lib/catalogo'
 
 interface MaterialPadrao { material_id: string; peso_g: number }
@@ -119,6 +119,7 @@ export function Catalogo() {
   const [atualizandoId, setAtualizandoId] = useState<string | null>(null)
   function trocarVisao(v: Visao) { setVisao(v); try { localStorage.setItem('catalogo_visao', v) } catch { /* sem storage */ } }
   const prefs = carregarPreferencias()
+  const diasParado = prazo('produtoParado')
   const markupAlvo = numeroBR(prefs.margemPadrao)
   const canais = prefs.canaisVenda.map(c => ({ ...c, taxa: numeroBR(c.percentual) }))
 
@@ -148,7 +149,7 @@ export function Catalogo() {
         margem: custo !== null && preco > 0 ? Math.round(margemReal(preco, custo) * 10) / 10 : null,
         markup: custo !== null ? markupEfetivo(preco, custo) : null,
         sit: situacaoPreco(preco, custo, markupAlvo),
-        parado: p.ativo && (dias === null || dias > DIAS_PARADO),
+        parado: p.ativo && (dias === null || dias > diasParado),
         diasSemVender: dias,
         precoIdeal: custo !== null ? precoParaMarkup(custo, markupAlvo) : null
       }
@@ -358,7 +359,7 @@ export function Catalogo() {
           { f: 'todos' as FiltroSit, rot: 'Produtos', v: String(ativos.length), sub: `${categorias.length} categoria(s)`, icone: Store, cor: '' },
           { f: 'atencao' as FiltroSit, rot: 'Preço desatualizado', v: String(nAtencao), sub: `abaixo do markup de ${pct(markupAlvo)} com o custo de hoje`, icone: AlertTriangle, cor: nAtencao ? 'text-amber-600 dark:text-amber-400' : '' },
           { f: 'campeoes' as FiltroSit, rot: 'Vendas do catálogo (90 dias)', v: formatMoney(receita90), sub: margemMedia !== null ? `margem real média ${pct(Math.round(margemMedia * 10) / 10)}` : '—', icone: TrendingUp, cor: '' },
-          { f: 'parados' as FiltroSit, rot: 'Parados', v: String(nParados), sub: `sem venda há +${DIAS_PARADO} dias`, icone: Moon, cor: '' }
+          { f: 'parados' as FiltroSit, rot: 'Parados', v: String(nParados), sub: `sem venda há +${diasParado} dias`, icone: Moon, cor: '' }
         ].map(k => {
           const I = k.icone
           return (
