@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { nomeEmpresa } from '@/lib/settings'
 import { useNavigate } from 'react-router-dom'
 import {
   Package, Banknote, TrendingUp, TrendingDown, AlertTriangle, Printer, Trophy, ChevronRight, Wallet, Receipt,
@@ -226,7 +227,7 @@ export function Dashboard() {
       <div className="flex justify-between items-center mb-4 gap-3 flex-wrap">
         <div>
           <h1 className="text-2xl font-semibold m-0">Dashboard</h1>
-          <p className="text-[var(--muted-foreground)] text-sm mt-0.5">Visão geral da DeCaires 3D · comparando {per.rotulo} com {per.rotuloAnterior}</p>
+          <p className="text-[var(--muted-foreground)] text-sm mt-0.5">Visão geral da {nomeEmpresa()} · comparando {per.rotulo} com {per.rotuloAnterior}</p>
         </div>
         <div className="flex items-center gap-2">
           <Select value={periodo} onChange={e => setPeriodo(e.target.value as PeriodoDash)} className="!mb-0 !w-auto min-w-[160px]">
