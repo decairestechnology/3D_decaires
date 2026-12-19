@@ -15,6 +15,7 @@ import { EstadoVazio } from '@/components/ui/EstadoVazio'
 import { useApi } from '@/lib/useApi'
 import { api } from '@/lib/api'
 import { formatarDataBR } from '@/lib/date'
+import { carregarPreferencias, nomeEmpresa, prazo } from '@/lib/settings'
 import { hojeLocal } from '@/lib/financeiro'
 import {
   PedidoBase, resumoCliente, saldoPedido, linkWhatsApp, mensagemCobranca, diasDesde, textoHaDias, itensDe
@@ -36,8 +37,7 @@ const statusBadge: Record<string, { color: 'cyan' | 'amber' | 'green' | 'gray'; 
   entregue: { color: 'gray', label: 'Entregue' }
 }
 
-/** Sem comprar há mais que isso = "sumido". */
-const DIAS_SUMIDO = 60
+/** Cliente cadastrado há até isso = "novo". ("Sumido" vem de Configurações → Prazos e avisos.) */
 const DIAS_NOVO = 30
 
 type FiltroClientes = 'todos' | 'devendo' | 'sumidos' | 'novos'
@@ -52,6 +52,7 @@ const formVazio = { id: '', nome: '', contato: '', email: '', endereco: '', obse
 export function Clientes() {
   const navigate = useNavigate()
   const hoje = hojeLocal()
+  const DIAS_SUMIDO = prazo('clienteSumido')
   const { data, loading, error, reload } = useApi<ClienteApiRow[]>('/api/clientes', [])
   const { data: pedidosApi } = useApi<PedidoApiRow[]>('/api/pedidos', [])
   const { data: orcamentosApi } = useApi<OrcamentoApiRow[]>('/api/orcamentos', [])
@@ -134,10 +135,10 @@ export function Clientes() {
   }
   function cobrar(c: (typeof clientes)[number]) {
     const pedidos = c.pedidosLista.filter(p => saldoPedido(p) > 0.005).map(p => ({ id: p.id, numero: p.numero, peca: p.peca, falta: saldoPedido(p), status: p.status }))
-    window.open(linkWhatsApp(c.contato, mensagemCobranca({ nome: c.nome, total: c.r.emAberto, pedidos })), '_blank')
+    window.open(linkWhatsApp(c.contato, mensagemCobranca({ nome: c.nome, total: c.r.emAberto, pedidos }, carregarPreferencias().empresa)), '_blank')
   }
   function conversar(c: ClienteApiRow) {
-    window.open(linkWhatsApp(c.contato, `Oi, ${c.nome.trim().split(/\s+/)[0]}! Tudo bem? Aqui é da DeCaires 3D.`), '_blank')
+    window.open(linkWhatsApp(c.contato, `Oi, ${c.nome.trim().split(/\s+/)[0]}! Tudo bem? Aqui é da ${nomeEmpresa()}.`), '_blank')
   }
   const abrirPedido = (id: string) => navigate('/pedidos', { state: { abrirPedido: id } })
   const novoPedido = (clienteId: string) => navigate('/pedidos', { state: { abrirModal: true, clienteId } })
