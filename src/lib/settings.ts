@@ -1,139 +1,201 @@
-import { valorRecebidoPedido } from '@/lib/financeiro'
-import { formatMoney } from '@/components/ui/Money'
+// Preferências pessoais — não são dados do negócio, então ficam salvas no
+// navegador (localStorage) e também no banco (tabela configuracoes), pra valer
+// igual no PC e no celular.
+import { api } from '@/lib/api'
+/** Canal de venda e a taxa que ele come do preço (maquininha, Shopee, Mercado Livre...). */
+export interface CanalVenda { id: string; nome: string; percentual: string }
 
-/** O mínimo de um pedido que as contas daqui precisam. */
-export interface PedidoBase {
-  id: string
-  numero?: number
-  cliente_id: string
-  cliente_nome?: string
-  peca: string
-  valor: string
-  status: string
-  prazo: string | null
-  status_pagamento?: string
-  valor_pago?: string
-  criado_em?: string
-  catalogo_produto_id?: string | null
-  itens?: { nome: string; quantidade: number; valor_unitario: number; catalogo_produto_id?: string | null }[] | null
-}
-
-/** Pedido fechado = o cliente aceitou (saiu de orçamento). */
-export const pedidoFechado = (p: { status: string }) => p.status !== 'orcamento'
-
-/** Quanto falta o cliente pagar desse pedido (orçamento não conta: ainda não fechou). */
-export function saldoPedido(p: PedidoBase): number {
-  if (!pedidoFechado(p)) return 0
-  const total = Number(p.valor) || 0
-  return Math.max(Math.round((total - valorRecebidoPedido({ valor: p.valor, valor_pago: p.valor_pago ?? '0', status_pagamento: p.status_pagamento ?? 'pendente', status: p.status })) * 100) / 100, 0)
-}
-
-/** Prazo vencido e a peça ainda não foi entregue. */
-export function prazoAtrasado(p: PedidoBase, hoje: string): boolean {
-  return !!p.prazo && p.prazo.slice(0, 10) < hoje && (p.status === 'producao' || p.status === 'pronto')
-}
-
-/** Itens do pedido (pedidos antigos não têm lista: vira um item com o nome da peça). */
-export function itensDe(p: PedidoBase) {
-  if (p.itens && p.itens.length > 0) return p.itens
-  return [{ nome: p.peca, quantidade: 1, valor_unitario: Number(p.valor) || 0, catalogo_produto_id: p.catalogo_produto_id ?? null }]
-}
-
-export interface DevedorCliente {
-  cliente_id: string
+/** Dados da empresa: aparecem no PDF do orçamento, no WhatsApp e na cobrança. */
+export interface DadosEmpresa {
   nome: string
-  contato: string | null
-  total: number
-  pedidos: { id: string; numero?: number; peca: string; falta: number; status: string }[]
+  documento: string
+  telefone: string
+  email: string
+  endereco: string
+  pix: string
+  instagram: string
+  /** Validade do orçamento em dias (sai no PDF) */
+  validadeOrcamentoDias: string
 }
 
-/** Agrupa quem está devendo, do maior saldo pro menor. */
-export function devedoresPorCliente(pedidos: PedidoBase[], contatos: Record<string, string | null> = {}): DevedorCliente[] {
-  const mapa = new Map<string, DevedorCliente>()
-  pedidos.forEach(p => {
-    const falta = saldoPedido(p)
-    if (falta <= 0.005) return
-    const d = mapa.get(p.cliente_id) ?? { cliente_id: p.cliente_id, nome: p.cliente_nome ?? 'Cliente', contato: contatos[p.cliente_id] ?? null, total: 0, pedidos: [] }
-    d.total += falta
-    d.pedidos.push({ id: p.id, numero: p.numero, peca: p.peca, falta, status: p.status })
-    mapa.set(p.cliente_id, d)
-  })
-  return [...mapa.values()].sort((a, b) => b.total - a.total)
+/** Prazos dos avisos automáticos (em dias). */
+export interface PrazosAvisos {
+  cobrarOrcamento: string
+  clienteSumido: string
+  produtoParado: string
+  estoqueAcabando: string
+  coberturaCompra: string
 }
 
-/** Link do WhatsApp. Com telefone, abre a conversa do cliente; sem, abre pra escolher o contato. */
-export function linkWhatsApp(contato: string | null | undefined, texto: string): string {
-  let dig = String(contato ?? '').replace(/\D/g, '')
-  if (dig.startsWith('0')) dig = dig.replace(/^0+/, '')
-  if (dig.length === 10 || dig.length === 11) dig = '55' + dig
-  const base = dig.length >= 12 ? `https://wa.me/${dig}` : 'https://wa.me/'
-  return `${base}?text=${encodeURIComponent(texto)}`
+export interface Preferencias {
+  /** Markup padrão: % aplicada EM CIMA do custo (o campo se chama margemPadrao por compatibilidade). */
+  margemPadrao: string
+  /** Tarifa da sua conta de luz, em R$ por kWh (não por hora!) */
+  tarifaKwh: string
+  /** Potência média da impressora em watts, usada quando nenhuma impressora é escolhida */
+  potenciaPadraoW: string
+  /** Quanto vale sua hora de trabalho (acabamento, montagem, embalagem) */
+  custoMaoObraHora: string
+  /** % do custo de produção reservado pra manutenção da impressora */
+  percentualManutencao: string
+  /** % a mais em filamento e energia pra cobrir impressão que dá errado */
+  percentualFalhas: string
+  /** Quantas horas cada impressora imprime por ano (estimativa) — base do desgaste */
+  horasImpressaoAno: string
+  /** Taxas por canal de venda, descontadas do preço */
+  canaisVenda: CanalVenda[]
+  /** Canal que já vem selecionado no Orçamento */
+  canalPadrao: string
+  /** Se true, no modo markup o preço já sobe pra cobrir a taxa do canal */
+  repassarTaxa: boolean
+  /** Limite anual de faturamento do MEI (R$) — muda por lei, por isso é editável */
+  limiteMei: string
+  /** @deprecated Campo antigo (R$/hora). Mantido só pra migrar quem já tinha valor salvo. */
+  custoEnergiaPadrao?: string
+  /** Somar o custo fixo do mês (aluguel, internet...) no custo das peças, por hora de impressão. */
+  incluirCustoFixo?: boolean
+  /** R$ por hora de impressão (calculado na página Custos: fixo do mês ÷ horas/mês). */
+  custoFixoHora?: string
+  empresa: DadosEmpresa
+  prazos: PrazosAvisos
+  /** Quando foi salvo pela última vez (ISO) — decide quem ganha na sincronização PC × celular */
+  atualizadoEm?: string
 }
 
-/** Mensagem educada de cobrança, com cada pedido e o total. */
-export function mensagemCobranca(d: Pick<DevedorCliente, 'nome' | 'total' | 'pedidos'>, empresa: { nome?: string; pix?: string } = {}): string {
-  const primeiro = d.nome.trim().split(/\s+/)[0]
-  const linhas = d.pedidos.map(p => `• Pedido ${p.numero ? '#' + p.numero + ' — ' : ''}${p.peca}: ${formatMoney(p.falta)}`)
-  return [
-    `Oi, ${primeiro}! Tudo bem? 😊`,
-    '',
-    d.pedidos.length === 1 ? 'Passando pra lembrar do valor em aberto do seu pedido:' : 'Passando pra lembrar dos valores em aberto dos seus pedidos:',
-    ...linhas,
-    '',
-    d.pedidos.length > 1 ? `Total: ${formatMoney(d.total)}` : '',
-    empresa.pix?.trim() ? `Pix: ${empresa.pix.trim()}` : '',
-    'Qualquer dúvida é só me chamar. Obrigado!',
-    `— ${empresa.nome?.trim() || 'DeCaires 3D'}`
-  ].filter((l, i, arr) => !(l === '' && arr[i - 1] === '')).join('\n')
+const CHAVE = 'decaires-preferencias'
+
+const padrao: Preferencias = {
+  margemPadrao: '60',
+  tarifaKwh: '0,90',
+  potenciaPadraoW: '120',
+  custoMaoObraHora: '0',
+  percentualManutencao: '0',
+  percentualFalhas: '5',
+  horasImpressaoAno: '1500',
+  canaisVenda: [
+    { id: 'direto', nome: 'Venda direta (Pix / dinheiro)', percentual: '0' },
+    { id: 'cartao', nome: 'Cartão / maquininha', percentual: '4' },
+    { id: 'shopee', nome: 'Shopee', percentual: '20' },
+    { id: 'ml', nome: 'Mercado Livre', percentual: '16' }
+  ],
+  canalPadrao: 'direto',
+  repassarTaxa: true,
+  limiteMei: '81000',
+  incluirCustoFixo: false,
+  custoFixoHora: '0',
+  empresa: {
+    nome: 'DeCaires 3D', documento: '', telefone: '', email: '', endereco: 'Ribeirão Preto/SP',
+    pix: '', instagram: '', validadeOrcamentoDias: '7'
+  },
+  prazos: { cobrarOrcamento: '7', clienteSumido: '60', produtoParado: '90', estoqueAcabando: '14', coberturaCompra: '30' }
 }
 
-/** Dias entre uma data e hoje (positivo = no passado). */
-export function diasDesde(data: string, hoje: string): number {
-  const a = new Date(data.slice(0, 10) + 'T12:00:00').getTime()
-  const b = new Date(hoje.slice(0, 10) + 'T12:00:00').getTime()
-  return Math.round((b - a) / 86400000)
-}
-
-export function textoHaDias(d: number): string {
-  if (d <= 0) return 'hoje'
-  if (d === 1) return 'ontem'
-  if (d < 30) return `há ${d} dias`
-  if (d < 60) return 'há 1 mês'
-  if (d < 365) return `há ${Math.floor(d / 30)} meses`
-  return d < 730 ? 'há 1 ano' : `há ${Math.floor(d / 365)} anos`
-}
-
-/** Resumo de um cliente a partir dos pedidos dele. */
-export function resumoCliente(pedidosDoCliente: PedidoBase[], hoje: string) {
-  const fechados = pedidosDoCliente.filter(pedidoFechado)
-  const comprado = fechados.reduce((s, p) => s + (Number(p.valor) || 0), 0)
-  const emAberto = fechados.reduce((s, p) => s + saldoPedido(p), 0)
-  const datas = fechados.map(p => (p.criado_em ?? '').slice(0, 10)).filter(Boolean).sort()
-  const ultimo = datas.length ? datas[datas.length - 1] : null
-  // Produtos que já comprou: soma por nome
-  const prod = new Map<string, { nome: string; quantidade: number; vezes: number; ultimoPedidoId: string; ultimaData: string; catalogo_produto_id: string | null; pedidos: string[] }>()
-  ;[...fechados].sort((a, b) => (a.criado_em ?? '').localeCompare(b.criado_em ?? '')).forEach(p => {
-    itensDe(p).forEach(it => {
-      const chave = it.nome.trim().toLowerCase()
-      const atual = prod.get(chave) ?? { nome: it.nome.trim(), quantidade: 0, vezes: 0, ultimoPedidoId: p.id, ultimaData: '', catalogo_produto_id: it.catalogo_produto_id ?? null, pedidos: [] }
-      atual.quantidade += Number(it.quantidade) || 1
-      atual.vezes += 1
-      atual.ultimoPedidoId = p.id
-      atual.ultimaData = (p.criado_em ?? '').slice(0, 10)
-      atual.catalogo_produto_id = atual.catalogo_produto_id ?? it.catalogo_produto_id ?? null
-      atual.pedidos.push(p.id)
-      prod.set(chave, atual)
-    })
-  })
-  return {
-    pedidos: fechados.length,
-    orcamentosAbertos: pedidosDoCliente.length - fechados.length,
-    comprado,
-    pago: comprado - emAberto,
-    emAberto,
-    ticketMedio: fechados.length ? comprado / fechados.length : 0,
-    ultimo,
-    diasSemComprar: ultimo ? diasDesde(ultimo, hoje) : null,
-    produtos: [...prod.values()].sort((a, b) => b.vezes - a.vezes || b.quantidade - a.quantidade)
+export function carregarPreferencias(): Preferencias {
+  try {
+    const salvo = localStorage.getItem(CHAVE)
+    if (!salvo) return padrao
+    const lido = JSON.parse(salvo) as Partial<Preferencias>
+    const prefs: Preferencias = {
+      ...padrao, ...lido,
+      empresa: { ...padrao.empresa, ...(lido.empresa ?? {}) },
+      prazos: { ...padrao.prazos, ...(lido.prazos ?? {}) }
+    }
+    if (!Array.isArray(prefs.canaisVenda) || prefs.canaisVenda.length === 0) prefs.canaisVenda = padrao.canaisVenda
+    // Quem já usava o sistema tinha "custo por hora" salvo. Não dá pra converter
+    // isso em tarifa sem saber a potência, então mantemos o padrão e a pessoa
+    // ajusta uma vez em Configurações.
+    return prefs
+  } catch {
+    return padrao
   }
+}
+
+/**
+ * Salva no navegador e manda pro banco (pra valer igual no PC e no celular).
+ * O envio pro banco é em segundo plano: se falhar, fica salvo aqui e sobe na próxima.
+ */
+export function salvarPreferencias(prefs: Preferencias) {
+  const comData = { ...prefs, atualizadoEm: new Date().toISOString() }
+  try { localStorage.setItem(CHAVE, JSON.stringify(comData)) } catch { /* sem storage */ }
+  enviarProServidor(comData)
+}
+
+/** Igual a salvarPreferencias, mas espera o banco responder (pra tela mostrar se sincronizou). */
+export async function salvarPreferenciasAgora(prefs: Preferencias): Promise<boolean> {
+  const comData = { ...prefs, atualizadoEm: new Date().toISOString() }
+  try { localStorage.setItem(CHAVE, JSON.stringify(comData)) } catch { /* sem storage */ }
+  try { await api.post('/api/custos?tipo=config', { chave: 'preferencias', valor: comData }); return true } catch { return false }
+}
+
+/** Usado pela sincronização: grava só no navegador, sem mandar de volta. */
+function gravarLocal(prefs: Preferencias) {
+  try { localStorage.setItem(CHAVE, JSON.stringify(prefs)) } catch { /* sem storage */ }
+}
+
+let envioPendente: ReturnType<typeof setTimeout> | null = null
+function enviarProServidor(prefs: Preferencias) {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') return
+  if (envioPendente) clearTimeout(envioPendente)
+  envioPendente = setTimeout(() => {
+    envioPendente = null
+    api.post('/api/custos?tipo=config', { chave: 'preferencias', valor: prefs })
+      .catch(() => { /* offline ou migração 031 não rodada: fica só no navegador */ })
+  }, 400)
+}
+
+/**
+ * Sincroniza com o banco ao abrir o sistema. Quem tiver salvo por último ganha.
+ * Retorna true se trouxe configurações novas do banco (a tela precisa recarregar).
+ */
+export async function sincronizarPreferencias(): Promise<boolean> {
+  try {
+    const r = await api.get<{ valor: Preferencias | null }>('/api/custos?tipo=config&chave=preferencias')
+    const remoto = r?.valor ?? null
+    const local = carregarPreferencias()
+    const temLocal = (() => { try { return !!localStorage.getItem(CHAVE) } catch { return false } })()
+    if (!remoto) {
+      if (temLocal) enviarProServidor(local.atualizadoEm ? local : { ...local, atualizadoEm: new Date().toISOString() })
+      return false
+    }
+    const tRemoto = Date.parse(remoto.atualizadoEm ?? '') || 0
+    const tLocal = Date.parse(local.atualizadoEm ?? '') || 0
+    if (tRemoto > tLocal || !temLocal) {
+      gravarLocal({ ...padrao, ...remoto, empresa: { ...padrao.empresa, ...(remoto.empresa ?? {}) }, prazos: { ...padrao.prazos, ...(remoto.prazos ?? {}) } })
+      return JSON.stringify(remoto) !== JSON.stringify(local)
+    }
+    if (tLocal > tRemoto) enviarProServidor(local)
+    return false
+  } catch {
+    return false
+  }
+}
+
+/** Nome da empresa pra títulos, PDFs e mensagens. */
+export function nomeEmpresa(): string {
+  return carregarPreferencias().empresa.nome.trim() || 'DeCaires 3D'
+}
+
+/** Prazo de um aviso, em dias (com mínimo de 1). */
+export function prazo(chave: keyof PrazosAvisos): number {
+  return Math.max(1, Math.round(numeroBR(carregarPreferencias().prazos[chave])))
+}
+
+/** Desgaste da impressora em R$ por hora: valor ÷ (vida útil × horas por ano). */
+export function desgastePorHora(valorImpressora: number, vidaUtilAnos: number, horasAno: number): number {
+  const horasTotais = (vidaUtilAnos || 0) * (horasAno || 0)
+  return horasTotais > 0 && valorImpressora > 0 ? valorImpressora / horasTotais : 0
+}
+
+/** Converte "1.234,5" / "12,5" / "12.5" em número. */
+export function numeroBR(v: string | number | null | undefined): number {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0
+  const t = String(v ?? '').trim()
+  if (!t) return 0
+  const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t)
+  return Number.isFinite(n) ? n : 0
+}
+
+/** Custo de energia de uma impressão: potência × tempo ÷ 1000 × tarifa. */
+export function calcularCustoEnergia(potenciaW: number, horas: number, tarifaKwh: number): number {
+  return (potenciaW / 1000) * horas * tarifaKwh
 }
