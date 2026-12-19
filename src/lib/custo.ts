@@ -16,6 +16,8 @@ export interface ResultadoCusto {
   custoFalhas: number
   /** Desgaste da impressora pelo tempo de uso */
   custoDesgaste: number
+  /** Parte do custo fixo do mês (aluguel, internet...) — só se ligado em Custos */
+  custoFixo: number
   custoTotal: number
   precoUnitario: number
   lucroUnitario: number
@@ -69,7 +71,9 @@ export function calcularCusto(params: {
 
   const subtotal = custoFilamento + custoExtras + custoEnergia + custoMaoObra + custoFalhas + custoDesgaste
   const custoManutencao = subtotal * (num(prefs.percentualManutencao) / 100)
-  const custoTotal = subtotal + custoManutencao
+  // Custo fixo rateado por hora de impressão (opcional, ligado na página Custos)
+  const custoFixo = prefs.incluirCustoFixo ? num(prefs.custoFixoHora ?? '0') * num(params.horasImpressao) : 0
+  const custoTotal = subtotal + custoManutencao + custoFixo
 
   const precoUnitario = custoTotal * (1 + num(params.margem) / 100)
 
@@ -81,6 +85,7 @@ export function calcularCusto(params: {
     custoManutencao,
     custoFalhas,
     custoDesgaste,
+    custoFixo,
     custoTotal,
     precoUnitario,
     lucroUnitario: precoUnitario - custoTotal
