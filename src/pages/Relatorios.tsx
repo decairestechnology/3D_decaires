@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { nomeEmpresa } from '@/lib/settings'
 import { useNavigate } from 'react-router-dom'
 import { Download, Sparkles, TrendingUp, TrendingDown, Trophy, Package as PackageIcon, ChevronRight } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
@@ -146,7 +147,7 @@ export function Relatorios() {
     janela.document.write(`
       <html>
         <head>
-          <title>Relatório — DeCaires 3D</title>
+          <title>Relatório — ${nomeEmpresa()}</title>
           <meta charset="utf-8" />
           <style>
             body { font-family: Arial, sans-serif; padding: 40px; color: #0F172A; }
@@ -165,7 +166,7 @@ export function Relatorios() {
         </head>
         <body>
           <img class="logo" src="${window.location.origin}/logo.png" />
-          <h1>DeCaires 3D — Relatório</h1>
+          <h1>${nomeEmpresa()} — Relatório</h1>
           <div class="sub">Gerado em ${new Date().toLocaleDateString('pt-BR')}</div>
           <div class="kpis">
             <div class="kpi"><div class="label">LUCRO (mês)</div><div class="valor">${formatMoney(comparacaoMensal.atual.lucro)}</div></div>
