@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { Send, Plus, Trash2, Save, PackageCheck, Pencil, ChevronDown, Layers, X, Copy, ListOrdered, Sigma, StickyNote } from 'lucide-react'
 import { Card } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
@@ -19,6 +20,8 @@ interface CatalogoApiRow {
   id: string; codigo: string; nome: string; material_id: string | null
   peso_padrao_g: string | null; tempo_impressao_h: string | null; ativo: boolean
   materiais_padrao: { material_id: string; peso_g: number }[] | null
+  preco_padrao?: string | null
+  extras_padrao?: { extra_id: string; quantidade: number }[] | null
 }
 interface ClienteApiRow { id: string; nome: string }
 interface ExtraApiRow { id: string; nome: string; unidade: string; quantidade: string; custo_total: string; codigo?: string | null }
@@ -136,6 +139,46 @@ export function Orcamento() {
   const taxaCanal = Math.min(Math.max(numeroBR(canal?.percentual), 0), 95)
   const [itens, setItens] = useState<ItemOrcamento[]>([novoItem(prefs.margemPadrao)])
   const [salvando, setSalvando] = useState(false)
+
+  /** Preenche um item com um produto do catálogo (nome, horas e materiais). */
+  function aplicarCatalogoNoItem(itemId: string, produtoId: string) {
+    const prod = catalogoApi.find(p => p.id === produtoId)
+    if (!prod) return
+    setItens(lista => lista.map(x => x.id === itemId ? {
+      ...x,
+      nome: prod.nome,
+      horas: prod.tempo_impressao_h ?? x.horas,
+      materiais: prod.materiais_padrao && prod.materiais_padrao.length > 0
+        ? prod.materiais_padrao.map(m => ({ id: crypto.randomUUID(), materialId: m.material_id, peso: String(m.peso_g) }))
+        : prod.material_id
+          ? [{ id: crypto.randomUUID(), materialId: prod.material_id, peso: prod.peso_padrao_g ?? '80' }]
+          : x.materiais,
+      extras: prod.extras_padrao && prod.extras_padrao.length > 0
+        ? prod.extras_padrao.map(e => ({ id: crypto.randomUUID(), extraId: e.extra_id, quantidade: String(e.quantidade) }))
+        : x.extras,
+      // Usa o preço do catálogo, pra orçamento e catálogo não darem preços diferentes
+      ...(prod.preco_padrao && Number(prod.preco_padrao) > 0
+        ? { precoModo: 'unitario' as PrecoModo, precoValor: String(prod.preco_padrao).replace('.', ',') }
+        : {})
+    } : x))
+  }
+  // Veio do Catálogo ("Fazer orçamento"): usa o 1º item se estiver vazio, senão cria um novo.
+  const location = useLocation()
+  const catalogoAplicado = useRef<string | null>(null)
+  useEffect(() => {
+    const id = (location.state as { catalogoId?: string } | null)?.catalogoId
+    if (!id || catalogoAplicado.current === id || catalogoApi.length === 0) return
+    catalogoAplicado.current = id
+    const vazio = itens.length === 1 && !itens[0].nome.trim()
+    if (vazio) aplicarCatalogoNoItem(itens[0].id, id)
+    else {
+      const novo = novoItem(prefs.margemPadrao)
+      setItens(l => [...l, novo])
+      setTimeout(() => aplicarCatalogoNoItem(novo.id, id), 0)
+    }
+    window.history.replaceState({}, '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.state, catalogoApi])
   const [convertendoId, setConvertendoId] = useState<string | null>(null)
   const [confirmandoId, setConfirmandoId] = useState<string | null>(null)
   const [editandoClienteDe, setEditandoClienteDe] = useState<string | null>(null)
@@ -774,20 +817,7 @@ export function Orcamento() {
                     <Label>Produto do catálogo (opcional)</Label>
                     <Select
                       value=""
-                      onChange={e => {
-                        const prod = catalogoApi.find(p => p.id === e.target.value)
-                        if (!prod) return
-                        setItens(lista => lista.map(x => x.id === it.id ? {
-                          ...x,
-                          nome: prod.nome,
-                          horas: prod.tempo_impressao_h ?? x.horas,
-                          materiais: prod.materiais_padrao && prod.materiais_padrao.length > 0
-                            ? prod.materiais_padrao.map(m => ({ id: crypto.randomUUID(), materialId: m.material_id, peso: String(m.peso_g) }))
-                            : prod.material_id
-                              ? [{ id: crypto.randomUUID(), materialId: prod.material_id, peso: prod.peso_padrao_g ?? '80' }]
-                              : x.materiais
-                        } : x))
-                      }}
+                      onChange={e => aplicarCatalogoNoItem(it.id, e.target.value)}
                     >
                       <option value="">Preencher manualmente...</option>
                       {catalogoApi.map(p => <option key={p.id} value={p.id}>{p.codigo} — {p.nome}</option>)}
