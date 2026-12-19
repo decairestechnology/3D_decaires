@@ -244,7 +244,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       SELECT p.id, p.numero, p.cliente_id, c.nome as cliente_nome, p.peca, p.material, p.valor, p.prazo, p.status,
         p.material_id, m.nome as material_nome, p.peso_filamento_g, p.link_arquivo, p.observacoes,
         p.catalogo_produto_id, p.materiais_usados, p.itens,
-        p.status_pagamento, p.forma_pagamento, p.valor_pago, p.data_pagamento, p.criado_em
+        p.status_pagamento, p.forma_pagamento, p.valor_pago, p.data_pagamento, p.criado_em,
+        p.impressora_id, p.horas_impressao
       FROM pedidos p
       JOIN clientes c ON c.id = p.cliente_id
       LEFT JOIN materiais m ON m.id = p.material_id
@@ -257,7 +258,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const {
       cliente_id, peca, material, valor, prazo, status, material_id, peso_filamento_g,
       link_arquivo, observacoes, catalogo_produto_id, materiais_usados, itens,
-      status_pagamento, forma_pagamento, valor_pago, data_pagamento
+      status_pagamento, forma_pagamento, valor_pago, data_pagamento, impressora_id, horas_impressao
     } = req.body
 
     const listaItens: ItemPedido[] = itens ?? []
@@ -273,7 +274,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       INSERT INTO pedidos (
         cliente_id, peca, material, valor, prazo, status, material_id, peso_filamento_g,
         link_arquivo, observacoes, catalogo_produto_id, materiais_usados, itens,
-        status_pagamento, forma_pagamento, valor_pago, data_pagamento
+        status_pagamento, forma_pagamento, valor_pago, data_pagamento, impressora_id, horas_impressao
       )
       VALUES (
         ${cliente_id}, ${resumoPeca}, ${material ?? null}, ${total}, ${prazo}, ${status},
@@ -284,7 +285,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ${JSON.stringify(materiais_usados ?? primeiro?.materiais ?? [])},
         ${JSON.stringify(listaItens)},
         ${status_pagamento ?? 'pendente'}, ${forma_pagamento ?? null},
-        ${valor_pago ?? 0}, ${data_pagamento ?? null}
+        ${valor_pago ?? 0}, ${data_pagamento ?? null},
+        ${impressora_id || null}, ${Number(horas_impressao) > 0 ? Number(horas_impressao) : null}
       )
       RETURNING *
     `
@@ -300,8 +302,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const {
       status, valor, prazo, peca, material, cliente_id, material_id, peso_filamento_g,
       link_arquivo, observacoes, catalogo_produto_id, materiais_usados, itens,
-      status_pagamento, forma_pagamento, valor_pago, data_pagamento
+      status_pagamento, forma_pagamento, valor_pago, data_pagamento, impressora_id, horas_impressao
     } = req.body
+    // Impressora e horas podem ser limpas (vazio = sem impressora); só mexe se vierem no corpo.
+    const mexeImpressora = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'impressora_id')
+    const mexeHoras = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'horas_impressao')
 
     const [antes] = await sql`
       SELECT status, material_debitado, material_id, peso_filamento_g, materiais_usados, itens,
@@ -335,7 +340,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         status_pagamento = COALESCE(${status_pagamento}, status_pagamento),
         forma_pagamento = COALESCE(${forma_pagamento}, forma_pagamento),
         valor_pago = COALESCE(${valor_pago}, valor_pago),
-        data_pagamento = COALESCE(${data_pagamento}, data_pagamento)
+        data_pagamento = COALESCE(${data_pagamento}, data_pagamento),
+        impressora_id = CASE WHEN ${mexeImpressora} THEN ${impressora_id || null}::uuid ELSE impressora_id END,
+        horas_impressao = CASE WHEN ${mexeHoras} THEN ${Number(horas_impressao) > 0 ? Number(horas_impressao) : null}::numeric ELSE horas_impressao END
       WHERE id = ${id} RETURNING *
     `
     if (!atualizado) return res.status(404).json({ error: 'Pedido não encontrado' })
