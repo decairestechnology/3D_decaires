@@ -68,6 +68,7 @@ interface PedidoApiRow {
   materiais_usados: MaterialUsado[] | null; itens: ItemPedido[] | null
   status_pagamento: string; forma_pagamento: string | null; valor_pago: string; data_pagamento: string | null
   criado_em?: string
+  impressora_id?: string | null; horas_impressao?: string | null
 }
 interface ClienteApiRow { id: string; nome: string; contato?: string | null }
 interface MaterialApiRow { id: string; nome: string; codigo?: string | null }
@@ -75,6 +76,7 @@ interface CatalogoApiRow {
   id: string; codigo: string; nome: string; material_id: string | null
   peso_padrao_g: string | null; preco_padrao: string | null; ativo: boolean
   materiais_padrao: MaterialUsado[] | null; link_arquivo: string | null
+  tempo_impressao_h?: string | null
 }
 interface ProntoApiRow { id: string; nome: string; quantidade: number; preco_venda: string; material: string | null; catalogo_produto_id: string | null }
 
@@ -104,7 +106,8 @@ function novoItemForm(): ItemForm {
 
 const formVazio = {
   id: '', cliente_id: '', prazo: '', status: 'orcamento' as StatusPedido, observacoes: '',
-  status_pagamento: 'pendente', forma_pagamento: '', valor_pago: '', data_pagamento: ''
+  status_pagamento: 'pendente', forma_pagamento: '', valor_pago: '', data_pagamento: '',
+  impressora_id: '', horas_impressao: ''
 }
 
 /** Lê os itens de um pedido — pedidos antigos não têm lista, aí monta um item só. */
@@ -126,6 +129,8 @@ export function Pedidos() {
   const { data: materiaisApi } = useApi<MaterialApiRow[]>('/api/materiais', [])
   const { data: catalogoData } = useApi<CatalogoApiRow[]>('/api/catalogo', [])
   const { data: prontosData, reload: reloadProntos } = useApi<ProntoApiRow[]>('/api/produtos-prontos', [])
+  const { data: equipData } = useApi<{ id: string; nome: string; tipo: string }[]>('/api/equipamentos', [])
+  const impressorasApi = equipData.filter(e => e.tipo === 'impressora')
   const catalogoApi = catalogoData.filter(p => p.ativo)
   const prontosDisponiveis = prontosData.filter(p => p.quantidade > 0)
 
@@ -135,6 +140,12 @@ export function Pedidos() {
   const [confirmandoId, setConfirmandoId] = useState<string | null>(null)
   const [form, setForm] = useState(formVazio)
   const [itens, setItens] = useState<ItemForm[]>([novoItemForm()])
+  /** Horas estimadas pelo catálogo: tempo de impressão × quantidade (itens que vão ser produzidos). */
+  const horasSugeridas = Math.round(itens.reduce((s, i) => {
+    if (i.origem === 'estoque' || !i.catalogo_produto_id) return s
+    const t = Number(catalogoData.find(c => c.id === i.catalogo_produto_id)?.tempo_impressao_h ?? 0)
+    return s + t * (Number(i.quantidade.replace(',', '.')) || 1)
+  }, 0) * 10) / 10
   const [busca, setBusca] = useState('')
   const [filtro, setFiltro] = useState<FiltroPedidos>('todos')
   const [listaDevedoresAberta, setListaDevedoresAberta] = useState(true)
@@ -201,7 +212,7 @@ export function Pedidos() {
   )
 
   function abrirNovo(clienteId?: string) {
-    setForm({ ...formVazio, cliente_id: clienteId ?? '' })
+    setForm({ ...formVazio, cliente_id: clienteId ?? '', impressora_id: impressorasApi.length === 1 ? impressorasApi[0].id : '' })
     setItens([novoItemForm()])
     setModalOpen(true)
   }
@@ -212,7 +223,8 @@ export function Pedidos() {
       status: p.status, observacoes: p.observacoes ?? '',
       status_pagamento: p.status_pagamento ?? 'pendente', forma_pagamento: p.forma_pagamento ?? '',
       valor_pago: p.valor_pago ? String(p.valor_pago).replace('.', ',') : '',
-      data_pagamento: p.data_pagamento ? p.data_pagamento.slice(0, 10) : ''
+      data_pagamento: p.data_pagamento ? p.data_pagamento.slice(0, 10) : '',
+      impressora_id: p.impressora_id ?? '', horas_impressao: p.horas_impressao ? String(Number(p.horas_impressao)).replace('.', ',') : ''
     })
     setItens(itensDoPedido(p).map(i => ({
       id: crypto.randomUUID(),
@@ -341,7 +353,9 @@ export function Pedidos() {
         status_pagamento: form.status_pagamento,
         forma_pagamento: form.forma_pagamento || null,
         valor_pago: Number(form.valor_pago.replace(',', '.')) || 0,
-        data_pagamento: form.data_pagamento || null
+        data_pagamento: form.data_pagamento || null,
+        impressora_id: form.impressora_id || null,
+        horas_impressao: form.horas_impressao ? Number(form.horas_impressao.replace(',', '.')) || null : (horasSugeridas > 0 ? horasSugeridas : null)
       }
       if (form.id) await api.patch(`/api/pedidos?id=${form.id}`, payload)
       else await api.post('/api/pedidos', payload)
@@ -754,6 +768,22 @@ export function Pedidos() {
           </div>
         )}
 
+        {impressorasApi.length > 0 && (
+          <div className="grid grid-cols-2 gap-x-4">
+            <div>
+              <Label>Impressora</Label>
+              <Select value={form.impressora_id} onChange={e => setForm(f => ({ ...f, impressora_id: e.target.value }))}>
+                <option value="">Não definida</option>
+                {impressorasApi.map(i => <option key={i.id} value={i.id}>{i.nome}</option>)}
+              </Select>
+            </div>
+            <div>
+              <Label>Horas de impressão (total)</Label>
+              <Input placeholder={horasSugeridas > 0 ? `${String(horasSugeridas).replace('.', ',')} (do catálogo)` : 'Ex: 6'} value={form.horas_impressao} onChange={e => setForm(f => ({ ...f, horas_impressao: e.target.value }))} />
+            </div>
+          </div>
+        )}
+        {impressorasApi.length > 0 && <div className="text-[11px] text-[var(--muted-foreground)] -mt-2 mb-3">Alimenta as horas de uso e o retorno de cada impressora no Maquinário. Vazio = usa o tempo do catálogo.</div>}
         <Label>Status do pedido</Label>
         <Select value={form.status} onChange={e => setForm(f => ({ ...f, status: e.target.value as StatusPedido }))}>
           <option value="orcamento">Pedido realizado</option>
