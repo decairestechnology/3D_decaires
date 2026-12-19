@@ -122,7 +122,9 @@ async function rotinas(req: VercelRequest, res: VercelResponse, id?: string) {
             SELECT ex.id, ex.data, ex.observacao, ex.custo FROM rotina_execucoes ex
             WHERE ex.rotina_id = r.id ORDER BY ex.data DESC, ex.criado_em DESC LIMIT 5
           ) x
-        ), '[]'::json) AS historico
+        ), '[]'::json) AS historico,
+        (SELECT COUNT(*)::int FROM rotina_execucoes ex WHERE ex.rotina_id = r.id) AS total_execucoes,
+        (SELECT COALESCE(SUM(ex.custo), 0) FROM rotina_execucoes ex WHERE ex.rotina_id = r.id) AS total_custo
       FROM rotinas r LEFT JOIN equipamentos e ON e.id = r.equipamento_id
       ORDER BY r.ativo DESC, r.proxima_data
     `
