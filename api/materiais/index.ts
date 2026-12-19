@@ -22,6 +22,40 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(200).json(materiais)
   }
 
+  // ---- Compra de filamento: soma no estoque, ajusta o preço médio e lança a despesa
+  if (req.method === 'POST' && req.query.acao === 'compra') {
+    const { material_id, gramas, valor_pago, data, lancar_despesa, forma_pagamento } = req.body ?? {}
+    const g = Number(gramas)
+    const valor = Math.round((Number(valor_pago) || 0) * 100) / 100
+    if (!material_id || !(g > 0)) return res.status(400).json({ error: 'Informe o material e quantos gramas chegaram.' })
+    const [m] = await sql`SELECT id, nome, estoque_g, preco_kg FROM materiais WHERE id = ${material_id}`
+    if (!m) return res.status(404).json({ error: 'Material não encontrado' })
+    const antes = Math.max(Number(m.estoque_g), 0)
+    const precoAtual = Number(m.preco_kg)
+    // Preço médio ponderado (mesma conta de precoMedioAposCompra em src/lib/estoque.ts)
+    let precoNovo = precoAtual
+    if (valor > 0) {
+      const precoCompra = valor / (g / 1000)
+      precoNovo = antes === 0 || !(precoAtual > 0) ? precoCompra : (antes * precoAtual + g * precoCompra) / (antes + g)
+      precoNovo = Math.round(precoNovo * 100) / 100
+    }
+    const [atualizado] = await sql`
+      UPDATE materiais SET estoque_g = estoque_g + ${g}, preco_kg = ${precoNovo} WHERE id = ${m.id} RETURNING *
+    `
+    let lancamentoId: string | null = null
+    if (lancar_despesa && valor > 0) {
+      const dia = typeof data === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data) ? data : new Date().toISOString().slice(0, 10)
+      const kg = (g / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 2 })
+      const [l] = await sql`
+        INSERT INTO lancamentos_financeiros (data, descricao, tipo, valor, categoria, forma_pagamento, status)
+        VALUES (${dia}, ${`Compra de filamento — ${m.nome} (${kg} kg)`}, 'despesa', ${valor}, 'materiais', ${forma_pagamento || null}, 'pago')
+        RETURNING id
+      `
+      lancamentoId = l.id
+    }
+    return res.status(200).json({ material: atualizado, preco_anterior: precoAtual, preco_novo: precoNovo, lancamento_id: lancamentoId })
+  }
+
   if (req.method === 'POST') {
     const { nome, preco_kg, estoque_g, capacidade_g, alerta_estoque_g, marca, codigo } = req.body
     const cod = typeof codigo === 'string' && codigo.trim() ? codigo.trim().toUpperCase() : null
