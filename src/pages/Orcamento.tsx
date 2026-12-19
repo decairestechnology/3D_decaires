@@ -290,6 +290,7 @@ export function Orcamento() {
         custoManutencao: r.custoManutencao,
         custoFalhas: r.custoFalhas,
         custoDesgaste: r.custoDesgaste,
+        custoFixo: r.custoFixo,
         custoUnitario: r.custoTotal,
         precoUnitario,
         precoLinha,
@@ -980,6 +981,7 @@ export function Orcamento() {
                   {(linha?.custoFalhas ?? 0) > 0 && <span title="Reserva pra impressão que dá errado">Falhas ({prefs.percentualFalhas}%): {formatMoney(linha?.custoFalhas ?? 0)}</span>}
                   {(linha?.custoDesgaste ?? 0) > 0 && <span title="Valor da impressora ÷ horas de vida útil">Desgaste: {formatMoney(linha?.custoDesgaste ?? 0)}</span>}
                   {(linha?.custoManutencao ?? 0) > 0 && <span>Manutenção: {formatMoney(linha?.custoManutencao ?? 0)}</span>}
+                  {(linha?.custoFixo ?? 0) > 0 && <span title="Custo fixo do mês (aluguel, internet...) dividido pelas horas de impressão — ligado em Custos">Custo fixo: {formatMoney(linha?.custoFixo ?? 0)}</span>}
                   <span className="font-semibold">Custo/un.: {formatMoney(linha?.custoUnitario ?? 0)}</span>
                 </div>
               </Card>
