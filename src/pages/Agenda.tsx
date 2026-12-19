@@ -18,8 +18,9 @@ import { soData, formatarDataBR } from '@/lib/date'
 import { hojeLocal, diasAte, lerValor, motivoErro, LancamentoApiRow, normalizarLancamento } from '@/lib/financeiro'
 import {
   ItemAgenda, CategoriaAgenda, categoriaInfo, ocorrencias, proximaAposConcluir, categoriaDespesaRotina, descreverFrequencia, somarDias, diaDaSemana, proximoDiaDaSemana, NOMES_DIA_SEMANA,
-  UnidadeRotina, DIAS_COBRAR_ORCAMENTO
+  UnidadeRotina
 } from '@/lib/agenda'
+import { prazo } from '@/lib/settings'
 
 const mesesNomes = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
 const diasSemana = ['DOM', 'SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB']
@@ -138,7 +139,7 @@ export function Agenda() {
     })
     orcApi.forEach(o => {
       if (o.convertido) return
-      const d = somarDias(soData(o.criado_em), DIAS_COBRAR_ORCAMENTO)
+      const d = somarDias(soData(o.criado_em), prazo('cobrarOrcamento'))
       if (d < de || d > ate) return
       itens.push({ chave: `oc-${o.id}`, origem: 'orcamento', categoria: 'orcamento', data: d, titulo: `Cobrar orçamento — ${o.cliente_nome ?? 'sem cliente'}`, sub: `orçamento de ${formatMoney(Number(o.valor_total))}`, valor: Number(o.valor_total), refId: o.id })
     })
