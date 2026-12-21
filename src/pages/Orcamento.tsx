@@ -587,6 +587,9 @@ export function Orcamento() {
           catalogo_produto_id: null,
           produto_pronto_id: null,
           materiais: materiaisItem.filter(m => m.materialId).map(m => ({ material_id: m.materialId, peso_g: Number(m.peso) })),
+          // Extras vão junto pro pedido e saem do estoque quando ele entra em produção.
+          extras: (item.extras ?? []).filter(e => e.extraId && Number(String(e.quantidade).replace(',', '.')) > 0)
+            .map(e => ({ extra_id: e.extraId, quantidade: Number(String(e.quantidade).replace(',', '.')) })),
           link_arquivo: null
         }
       })
