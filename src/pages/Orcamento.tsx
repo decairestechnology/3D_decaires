@@ -179,6 +179,25 @@ export function Orcamento() {
     window.history.replaceState({}, '')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.state, catalogoApi])
+  // Veio da Scout ("Abrir no Orçamento"): monta as peças que ela calculou.
+  const scoutAplicado = useRef<unknown>(null)
+  useEffect(() => {
+    type PecaScout = { nome: string; quantidade: number; horas: number; impressoraId: string; margem?: string; materiais: { materialId: string; peso: string }[]; extras: { extraId: string; quantidade: string }[] }
+    const pecas = (location.state as { scoutPecas?: PecaScout[] } | null)?.scoutPecas
+    if (!pecas || pecas.length === 0 || scoutAplicado.current === location.state) return
+    scoutAplicado.current = location.state
+    const novos: ItemOrcamento[] = pecas.map(p => ({
+      ...novoItem(prefs.margemPadrao),
+      nome: p.nome, horas: String(p.horas).replace('.', ','), quantidade: String(p.quantidade), impressoraId: p.impressoraId ?? '',
+      ...(p.margem && p.margem !== 'undefined' ? { margem: p.margem } : {}),
+      materiais: p.materiais.length ? p.materiais.map(m => ({ id: crypto.randomUUID(), materialId: m.materialId, peso: m.peso })) : [novaLinhaMaterial()],
+      extras: p.extras.map(e => ({ id: crypto.randomUUID(), extraId: e.extraId, quantidade: e.quantidade }))
+    }))
+    const vazio = itens.length === 1 && !itens[0].nome.trim()
+    setItens(l => (vazio ? novos : [...l, ...novos]))
+    window.history.replaceState({}, '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.state])
   const [convertendoId, setConvertendoId] = useState<string | null>(null)
   const [confirmandoId, setConfirmandoId] = useState<string | null>(null)
   const [editandoClienteDe, setEditandoClienteDe] = useState<string | null>(null)
