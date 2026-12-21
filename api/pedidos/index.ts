@@ -15,6 +15,8 @@ function pegarId(req: VercelRequest): string | undefined {
 }
 
 interface MaterialUsado { material_id: string; peso_g: number }
+/** Material extra usado em UMA unidade do item (ímã, argola, embalagem...). */
+interface ExtraUsado { extra_id: string; quantidade: number }
 interface ItemPedido {
   id: string
   origem: 'catalogo' | 'estoque' | 'manual'
@@ -24,6 +26,7 @@ interface ItemPedido {
   catalogo_produto_id?: string | null
   produto_pronto_id?: string | null
   materiais?: MaterialUsado[]
+  extras?: ExtraUsado[]
   link_arquivo?: string | null
   observacoes?: string | null
 }
@@ -68,6 +71,26 @@ function filamentoAProduzir(itens: ItemPedido[]): MaterialUsado[] {
   return Object.entries(totais).map(([material_id, peso_g]) => ({ material_id, peso_g }))
 }
 
+/** Soma os materiais extras de todos os itens que precisam ser produzidos (quantidade por unidade × quantidade do item). */
+function extrasAProduzir(itens: ItemPedido[]): ExtraUsado[] {
+  const totais: Record<string, number> = {}
+  for (const item of itens) {
+    if (item.origem === 'estoque') continue
+    for (const e of item.extras ?? []) {
+      const q = Number(e.quantidade) * Number(item.quantidade || 1)
+      if (e.extra_id && q > 0) totais[e.extra_id] = (totais[e.extra_id] ?? 0) + q
+    }
+  }
+  return Object.entries(totais).map(([extra_id, quantidade]) => ({ extra_id, quantidade }))
+}
+
+/** Tira (sinal 1) ou devolve (sinal -1) os extras do estoque. */
+async function moverExtras(extras: ExtraUsado[], sinal: 1 | -1) {
+  for (const e of extras) {
+    await sql`UPDATE materiais_extras SET quantidade_usada = quantidade_usada + ${sinal * e.quantidade} WHERE id = ${e.extra_id}`
+  }
+}
+
 function valorTotal(itens: ItemPedido[]): number {
   return itens.reduce((s, i) => s + Number(i.valor_unitario) * Number(i.quantidade || 1), 0)
 }
@@ -83,7 +106,7 @@ async function rodarAutomacoes(pedidoId: string, statusNovo: string) {
   const [p] = await sql`
     SELECT id, numero, cliente_id, status, valor, material, itens, materiais_usados,
       material_id, peso_filamento_g, peca,
-      material_debitado, produto_gerado, receita_lancada, estoque_pronto_baixado
+      material_debitado, extras_debitado, produto_gerado, receita_lancada, estoque_pronto_baixado
     FROM pedidos WHERE id = ${pedidoId}
   `
   if (!p) return
@@ -96,6 +119,14 @@ async function rodarAutomacoes(pedidoId: string, statusNovo: string) {
         await sql`UPDATE materiais SET estoque_g = estoque_g - ${m.peso_g} WHERE id = ${m.material_id}`
       }
       await sql`UPDATE pedidos SET material_debitado = true WHERE id = ${pedidoId}`
+    }
+  }
+  // ---- Em produção: abate também os materiais extras (ímã, argola, embalagem...)
+  if (statusNovo === 'producao' && !p.extras_debitado) {
+    const extras = extrasAProduzir(itensDoPedido(p))
+    if (extras.length > 0) {
+      await moverExtras(extras, 1)
+      await sql`UPDATE pedidos SET extras_debitado = true WHERE id = ${pedidoId}`
     }
   }
 
@@ -113,6 +144,13 @@ async function rodarAutomacoes(pedidoId: string, statusNovo: string) {
         await sql`UPDATE materiais SET estoque_g = estoque_g - ${m.peso_g} WHERE id = ${m.material_id}`
       }
       await sql`UPDATE pedidos SET material_debitado = true WHERE id = ${pedidoId}`
+    }
+  }
+  if (!p.extras_debitado) {
+    const extras = extrasAProduzir(listaEntrega)
+    if (extras.length > 0) {
+      await moverExtras(extras, 1)
+      await sql`UPDATE pedidos SET extras_debitado = true WHERE id = ${pedidoId}`
     }
   }
 
@@ -138,6 +176,10 @@ async function rodarAutomacoes(pedidoId: string, statusNovo: string) {
       for (const m of item.materiais ?? []) {
         const [mat] = await sql`SELECT preco_kg FROM materiais WHERE id = ${m.material_id}`
         if (mat) custoUnitario += (Number(m.peso_g) / 1000) * Number(mat.preco_kg)
+      }
+      for (const e of item.extras ?? []) {
+        const [ex] = await sql`SELECT custo_total, quantidade FROM materiais_extras WHERE id = ${e.extra_id}`
+        if (ex && Number(ex.quantidade) > 0) custoUnitario += (Number(ex.custo_total) / Number(ex.quantidade)) * Number(e.quantidade)
       }
       // Se a peça já existe no estoque, soma na quantidade em vez de duplicar
       const [existente] = item.catalogo_produto_id
@@ -312,7 +354,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const mexeHoras = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'horas_impressao')
 
     const [antes] = await sql`
-      SELECT status, material_debitado, material_id, peso_filamento_g, materiais_usados, itens,
+      SELECT status, material_debitado, extras_debitado, material_id, peso_filamento_g, materiais_usados, itens,
         peca, valor, estoque_pronto_baixado
       FROM pedidos WHERE id = ${id}
     `
@@ -357,6 +399,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       await sql`UPDATE pedidos SET material_debitado = false WHERE id = ${id}`
     }
+    // ---- ...e os materiais extras também
+    if (status === 'orcamento' && antes?.extras_debitado) {
+      await moverExtras(extrasAProduzir(itensDoPedido(antes)), -1)
+      await sql`UPDATE pedidos SET extras_debitado = false WHERE id = ${id}`
+    }
 
     // Estoque, produto pronto e receita — mesma lógica usada no POST.
     if (status) await rodarAutomacoes(id, status)
@@ -367,6 +414,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   if (req.method === 'DELETE' && id) {
+    // Pedido cancelado antes da entrega: o filamento e os extras que já tinham saído voltam pro estoque.
+    const [antes] = await sql`
+      SELECT status, material_debitado, extras_debitado, material_id, peso_filamento_g, materiais_usados, itens, peca, valor
+      FROM pedidos WHERE id = ${id}
+    `
+    if (antes && antes.status !== 'entregue') {
+      if (antes.material_debitado) {
+        for (const m of filamentoAProduzir(itensDoPedido(antes))) {
+          await sql`UPDATE materiais SET estoque_g = estoque_g + ${m.peso_g} WHERE id = ${m.material_id}`
+        }
+      }
+      if (antes.extras_debitado) await moverExtras(extrasAProduzir(itensDoPedido(antes)), -1)
+    }
     await sql`DELETE FROM pedidos WHERE id = ${id}`
     return res.status(204).end()
   }
