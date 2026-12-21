@@ -58,8 +58,12 @@ interface ItemPedido {
   catalogo_produto_id?: string | null
   produto_pronto_id?: string | null
   materiais?: MaterialUsado[]
+  /** Materiais extras de UMA unidade (saem do estoque junto com o filamento). */
+  extras?: ExtraUsado[]
   link_arquivo?: string | null
 }
+interface ExtraUsado { extra_id: string; quantidade: number }
+interface ExtraApiRow { id: string; nome: string; codigo: string | null; unidade: string; quantidade: string; quantidade_usada: string }
 
 interface PedidoApiRow {
   id: string; numero: number; cliente_id: string; cliente_nome: string
@@ -78,11 +82,13 @@ interface CatalogoApiRow {
   peso_padrao_g: string | null; preco_padrao: string | null; ativo: boolean
   materiais_padrao: MaterialUsado[] | null; link_arquivo: string | null
   tempo_impressao_h?: string | null
+  extras_padrao?: ExtraUsado[] | null
 }
 interface ProntoApiRow { id: string; nome: string; quantidade: number; preco_venda: string; material: string | null; catalogo_produto_id: string | null }
 
 // ---- Estrutura do formulário (usa string pra facilitar digitação)
 interface LinhaMaterialForm { id: string; material_id: string; peso_g: string }
+interface LinhaExtraForm { id: string; extra_id: string; quantidade: string }
 interface ItemForm {
   id: string
   origem: 'catalogo' | 'estoque' | 'manual'
@@ -92,6 +98,7 @@ interface ItemForm {
   catalogo_produto_id: string
   produto_pronto_id: string
   materiais: LinhaMaterialForm[]
+  extras: LinhaExtraForm[]
   link_arquivo: string
 }
 
@@ -101,7 +108,7 @@ function novaLinhaMaterial(): LinhaMaterialForm {
 function novoItemForm(): ItemForm {
   return {
     id: crypto.randomUUID(), origem: 'manual', nome: '', quantidade: '1', valor_unitario: '',
-    catalogo_produto_id: '', produto_pronto_id: '', materiais: [novaLinhaMaterial()], link_arquivo: ''
+    catalogo_produto_id: '', produto_pronto_id: '', materiais: [novaLinhaMaterial()], extras: [], link_arquivo: ''
   }
 }
 
@@ -130,6 +137,7 @@ export function Pedidos() {
   const { data: materiaisApi } = useApi<MaterialApiRow[]>('/api/materiais', [])
   const { data: catalogoData } = useApi<CatalogoApiRow[]>('/api/catalogo', [])
   const { data: prontosData, reload: reloadProntos } = useApi<ProntoApiRow[]>('/api/produtos-prontos', [])
+  const { data: extrasApi } = useApi<ExtraApiRow[]>('/api/custos?tipo=extras', [])
   const { data: equipData } = useApi<{ id: string; nome: string; tipo: string }[]>('/api/equipamentos', [])
   const impressorasApi = equipData.filter(e => e.tipo === 'impressora')
   const catalogoApi = catalogoData.filter(p => p.ativo)
@@ -238,6 +246,7 @@ export function Pedidos() {
       materiais: (i.materiais && i.materiais.length > 0)
         ? i.materiais.map(m => ({ id: crypto.randomUUID(), material_id: m.material_id, peso_g: String(m.peso_g) }))
         : [novaLinhaMaterial()],
+      extras: (i.extras ?? []).map(e => ({ id: crypto.randomUUID(), extra_id: e.extra_id, quantidade: String(e.quantidade).replace('.', ',') })),
       link_arquivo: i.link_arquivo ?? ''
     })))
     setModalOpen(true)
@@ -263,6 +272,18 @@ export function Pedidos() {
     }))
   }
 
+  function atualizarExtra(itemId: string, linhaId: string, campo: 'extra_id' | 'quantidade', valor: string) {
+    setItens(lista => lista.map(i => i.id !== itemId ? i : {
+      ...i, extras: i.extras.map(l => (l.id === linhaId ? { ...l, [campo]: valor } : l))
+    }))
+  }
+  function adicionarExtra(itemId: string) {
+    setItens(lista => lista.map(i => i.id !== itemId ? i : { ...i, extras: [...i.extras, { id: crypto.randomUUID(), extra_id: '', quantidade: '1' }] }))
+  }
+  function removerExtra(itemId: string, linhaId: string) {
+    setItens(lista => lista.map(i => i.id !== itemId ? i : { ...i, extras: i.extras.filter(l => l.id !== linhaId) }))
+  }
+
   function aplicarCatalogo(itemId: string, produtoId: string) {
     const prod = catalogoApi.find(p => p.id === produtoId)
     if (!prod) return
@@ -278,7 +299,8 @@ export function Pedidos() {
         ? prod.materiais_padrao.map(m => ({ id: crypto.randomUUID(), material_id: m.material_id, peso_g: String(m.peso_g) }))
         : prod.material_id
           ? [{ id: crypto.randomUUID(), material_id: prod.material_id, peso_g: prod.peso_padrao_g ?? '' }]
-          : i.materiais
+          : i.materiais,
+      extras: (prod.extras_padrao ?? []).map(e => ({ id: crypto.randomUUID(), extra_id: e.extra_id, quantidade: String(e.quantidade).replace('.', ',') }))
     }))
   }
 
@@ -293,7 +315,8 @@ export function Pedidos() {
       catalogo_produto_id: pronto.catalogo_produto_id ?? '',
       nome: pronto.nome,
       valor_unitario: String(pronto.preco_venda).replace('.', ','),
-      materiais: [novaLinhaMaterial()]
+      materiais: [novaLinhaMaterial()],
+      extras: []
     }))
   }
 
@@ -335,6 +358,9 @@ export function Pedidos() {
           materiais: i.origem === 'estoque'
             ? []
             : i.materiais.filter(m => m.material_id && m.peso_g).map(m => ({ material_id: m.material_id, peso_g: Number(m.peso_g) })),
+          extras: i.origem === 'estoque'
+            ? []
+            : i.extras.filter(e => e.extra_id && Number(e.quantidade.replace(',', '.')) > 0).map(e => ({ extra_id: e.extra_id, quantidade: Number(e.quantidade.replace(',', '.')) })),
           link_arquivo: i.link_arquivo || null
         }))
 
@@ -579,6 +605,14 @@ export function Pedidos() {
                         ).join(' · ')}
                       </div>
                     )}
+                    {(item.extras ?? []).length > 0 && (
+                      <div className="text-[11px] text-[var(--muted-foreground)] mt-0.5">
+                        Extras: {(item.extras ?? []).map(e => {
+                          const ex = extrasApi.find(x => x.id === e.extra_id)
+                          return `${ex?.nome ?? '—'} ${String(e.quantidade).replace('.', ',')}${ex?.unidade && ex.unidade !== 'un' ? ' ' + ex.unidade : ''}${item.quantidade > 1 ? ' por unidade' : ''}`
+                        }).join(' · ')}
+                      </div>
+                    )}
                     {item.link_arquivo && (
                       <a href={item.link_arquivo} target="_blank" rel="noreferrer" className="text-[11px] text-[var(--primary)] underline flex items-center gap-1 mt-1">
                         <LinkIcon size={10} />arquivo de impressão
@@ -728,6 +762,38 @@ export function Pedidos() {
                   <button type="button" onClick={() => adicionarMaterial(item.id)} className="text-xs font-semibold text-[var(--primary)] flex items-center gap-1 mb-2">
                     <Plus size={12} />Adicionar cor
                   </button>
+                  <Label>Materiais extras por unidade (ímã, argola, embalagem...)</Label>
+                  {item.extras.length > 0 && (
+                    <div className="flex flex-col gap-2 mb-2">
+                      {item.extras.map(l => {
+                        const ex = extrasApi.find(x => x.id === l.extra_id)
+                        return (
+                          <div key={l.id} className="grid grid-cols-[1fr_80px_26px] gap-2">
+                            <Select value={l.extra_id} onChange={e => atualizarExtra(item.id, l.id, 'extra_id', e.target.value)} className="!mb-0">
+                              <option value="">Selecione...</option>
+                              {extrasApi.map(x => (
+                                <option key={x.id} value={x.id}>
+                                  {x.codigo ? `${x.codigo} — ` : ''}{x.nome} ({Math.round((Number(x.quantidade) - Number(x.quantidade_usada)) * 100) / 100} {x.unidade} em estoque)
+                                </option>
+                              ))}
+                            </Select>
+                            <Input placeholder={ex?.unidade ?? 'qtd'} value={l.quantidade} onChange={e => atualizarExtra(item.id, l.id, 'quantidade', e.target.value)} className="!mb-0" />
+                            <button
+                              type="button"
+                              onClick={() => removerExtra(item.id, l.id)}
+                              className="w-6 h-9 rounded flex items-center justify-center text-[var(--muted-foreground)] hover:text-red-600"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                  <button type="button" onClick={() => adicionarExtra(item.id)} className="text-xs font-semibold text-[var(--primary)] flex items-center gap-1 mb-1">
+                    <Plus size={12} />Adicionar material extra
+                  </button>
+                  <div className="text-[11px] text-[var(--muted-foreground)] mb-2">O filamento e os extras saem do estoque sozinhos quando o pedido entra em produção.</div>
                   <Label>Link do arquivo (STL/3MF)</Label>
                   <Input placeholder="https://..." value={item.link_arquivo} onChange={e => atualizarItem(item.id, 'link_arquivo', e.target.value)} />
                 </>
