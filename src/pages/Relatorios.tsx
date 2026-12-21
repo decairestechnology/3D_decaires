@@ -8,6 +8,7 @@ import { Label, Input } from '@/components/ui/Input'
 import { formatMoney } from '@/components/ui/Money'
 import { useApi } from '@/lib/useApi'
 import { api } from '@/lib/api'
+import { perguntarScout } from '@/lib/scout'
 import { soData } from '@/lib/date'
 import { Demonstrativos } from '@/pages/relatorios/Demonstrativos'
 import { lancamentos as lancamentosMock } from '@/data/mockData'
@@ -126,8 +127,8 @@ export function Relatorios() {
     setAnalisando(true)
     try {
       const pergunta = `Analisa meu financeiro do período de ${periodo === 'personalizado' ? 'personalizado' : periodo + ' meses'}: lucro atual ${formatMoney(comparacaoMensal.atual.lucro)} vs mês anterior ${formatMoney(comparacaoMensal.anterior.lucro)}. O que se destaca?`
-      const { reply } = await api.post<{ reply: string }>('/api/scout', { question: pergunta })
-      setAnalise(reply)
+      const { texto } = await perguntarScout(pergunta)
+      setAnalise(texto.replace(/\*\*/g, ''))
     } catch (err) {
       console.error('[Gerar análise] erro:', err)
       const detalhe = err instanceof Error ? err.message : 'erro desconhecido'
