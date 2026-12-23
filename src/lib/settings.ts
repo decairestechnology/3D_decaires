@@ -21,6 +21,8 @@ export interface DadosEmpresa {
 /** Prazos dos avisos automáticos (em dias). */
 export interface PrazosAvisos {
   cobrarOrcamento: string
+  /** Depois de cobrar, em quantos dias a Agenda lembra de novo. */
+  recobrarOrcamento: string
   clienteSumido: string
   produtoParado: string
   estoqueAcabando: string
@@ -87,7 +89,7 @@ const padrao: Preferencias = {
     nome: 'DeCaires 3D', documento: '', telefone: '', email: '', endereco: 'Ribeirão Preto/SP',
     pix: '', instagram: '', validadeOrcamentoDias: '7'
   },
-  prazos: { cobrarOrcamento: '7', clienteSumido: '60', produtoParado: '90', estoqueAcabando: '14', coberturaCompra: '30' }
+  prazos: { cobrarOrcamento: '7', recobrarOrcamento: '5', clienteSumido: '60', produtoParado: '90', estoqueAcabando: '14', coberturaCompra: '30' }
 }
 
 export function carregarPreferencias(): Preferencias {
