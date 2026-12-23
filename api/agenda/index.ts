@@ -123,7 +123,7 @@ async function rotinas(req: VercelRequest, res: VercelResponse, id?: string) {
         COALESCE((
           SELECT json_agg(x ORDER BY x.data DESC) FROM (
             SELECT ex.id, ex.data, ex.observacao, ex.custo FROM rotina_execucoes ex
-            WHERE ex.rotina_id = r.id ORDER BY ex.data DESC, ex.criado_em DESC LIMIT 5
+            WHERE ex.rotina_id = r.id ORDER BY ex.data DESC, ex.criado_em DESC LIMIT 60
           ) x
         ), '[]'::json) AS historico,
         (SELECT COUNT(*)::int FROM rotina_execucoes ex WHERE ex.rotina_id = r.id) AS total_execucoes,
