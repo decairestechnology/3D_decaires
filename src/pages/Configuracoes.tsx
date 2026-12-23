@@ -35,6 +35,7 @@ const FONTES_BACKUP: [string, string][] = [
 
 const PRAZOS: { chave: keyof PrazosAvisos; rotulo: string; ajuda: string; onde: string }[] = [
   { chave: 'cobrarOrcamento', rotulo: 'Cobrar resposta de orçamento depois de', ajuda: 'Orçamento salvo sem resposta aparece na Agenda como "Cobrar orçamento".', onde: 'Agenda' },
+  { chave: 'recobrarOrcamento', rotulo: 'Depois de cobrar, lembrar de novo em', ajuda: 'Quando você marca "Cobrei" na Agenda, o próximo lembrete vem nesse prazo.', onde: 'Agenda' },
   { chave: 'clienteSumido', rotulo: 'Cliente "sumido" sem comprar há mais de', ajuda: 'Marca o cliente como sumido pra você chamar de volta.', onde: 'Clientes' },
   { chave: 'produtoParado', rotulo: 'Produto "parado" sem vender há mais de', ajuda: 'Destaca produto do catálogo que não sai.', onde: 'Catálogo' },
   { chave: 'estoqueAcabando', rotulo: 'Filamento entra na lista de compras se acabar em menos de', ajuda: 'Pelo consumo dos últimos 60 dias.', onde: 'Estoque' },
