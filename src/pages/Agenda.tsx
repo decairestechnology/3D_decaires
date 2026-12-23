@@ -36,7 +36,10 @@ interface RotinaApiRow {
   observacoes: string | null; ativo: boolean; historico: { id: string; data: string; observacao: string | null; custo: string | null }[]
 }
 interface PedidoApiRow { id: string; numero: number; cliente_nome: string; peca: string; prazo: string | null; status: string }
-interface OrcamentoApiRow { id: string; cliente_nome: string | null; criado_em: string; convertido: boolean; valor_total: string }
+interface OrcamentoApiRow {
+  id: string; cliente_nome: string | null; criado_em: string; convertido: boolean; valor_total: string
+  cobrancas?: string[] | null; proxima_cobranca?: string | null; cobranca_encerrada?: boolean
+}
 interface EquipApiRow { id: string; nome: string; tipo: string }
 
 const TODAS = Object.keys(categoriaInfo) as CategoriaAgenda[]
@@ -80,7 +83,7 @@ export function Agenda() {
   const { data: rotinasApi, error: rotinasErro, reload: reloadRotinas } = useApi<RotinaApiRow[]>('/api/agenda?recurso=rotinas', [])
   const { data: pedidosApi } = useApi<PedidoApiRow[]>('/api/pedidos', [])
   const { data: lancApi } = useApi<LancamentoApiRow[]>('/api/lancamentos?todos=1', [])
-  const { data: orcApi } = useApi<OrcamentoApiRow[]>('/api/orcamentos', [])
+  const { data: orcApi, reload: reloadOrc } = useApi<OrcamentoApiRow[]>('/api/orcamentos', [])
   const { data: equipApi } = useApi<EquipApiRow[]>('/api/equipamentos', [])
 
   const [visao, setVisao] = useState<Visao>('mes')
@@ -100,6 +103,7 @@ export function Agenda() {
   const [historicoAberto, setHistoricoAberto] = useState<string | null>(null)
   const [salvando, setSalvando] = useState(false)
   const [excluindoRotina, setExcluindoRotina] = useState(false)
+  const [cobranca, setCobranca] = useState<{ orc: OrcamentoApiRow; data: string; dias: string } | null>(null)
 
   const rotinas = rotinasErro ? [] : rotinasApi.filter(r => r.ativo)
   const impressoras = equipApi.filter(e => e.tipo === 'impressora')
@@ -108,6 +112,10 @@ export function Agenda() {
   // ---------------------------------------------------------------
   // Tudo que vai pro calendário, num formato só
   // ---------------------------------------------------------------
+  /** Quando a Agenda lembra de cobrar: a data marcada (depois de cobrar/adiar) ou o prazo normal depois do orçamento. */
+  function proximaCobranca(o: OrcamentoApiRow): string {
+    return o.proxima_cobranca ? soData(o.proxima_cobranca) : somarDias(soData(o.criado_em), prazo('cobrarOrcamento'))
+  }
   function montarItens(de: string, ate: string, cats: Set<CategoriaAgenda>): ItemAgenda[] {
     const itens: ItemAgenda[] = []
     eventosApi.forEach(e => {
@@ -130,6 +138,18 @@ export function Agenda() {
         })
       })
     })
+    // O que já foi feito fica registrado no dia em que foi feito
+    rotinasApi.forEach(r => {
+      (r.historico ?? []).forEach(h => {
+        const d = soData(h.data)
+        if (d < de || d > ate) return
+        const custo = h.custo && Number(h.custo) > 0 ? ` · ${formatMoney(Number(h.custo))}` : ''
+        itens.push({
+          chave: `rx-${h.id}`, origem: 'rotina', categoria: rotinaParaCategoria[r.tipo], data: d, titulo: r.titulo,
+          sub: `feito${h.observacao ? ' — ' + h.observacao : ''}${custo}`, concluido: true, refId: r.id, equip: r.equipamento_nome ?? undefined
+        })
+      })
+    })
     lancamentos.forEach(l => {
       if (l.status !== 'pendente' || l.vencimento < de || l.vencimento > ate) return
       itens.push({
@@ -138,10 +158,18 @@ export function Agenda() {
       })
     })
     orcApi.forEach(o => {
-      if (o.convertido) return
-      const d = somarDias(soData(o.criado_em), prazo('cobrarOrcamento'))
+      const quem = o.cliente_nome ?? 'sem cliente'
+      // Cobranças já feitas ficam registradas no dia
+      ;(o.cobrancas ?? []).forEach((c, n) => {
+        const d = soData(c)
+        if (d < de || d > ate) return
+        itens.push({ chave: `ocf-${o.id}-${n}`, origem: 'orcamento', categoria: 'orcamento', data: d, titulo: `Cobrei orçamento — ${quem}`, sub: `orçamento de ${formatMoney(Number(o.valor_total))}`, concluido: true, valor: Number(o.valor_total), refId: o.id })
+      })
+      if (o.convertido || o.cobranca_encerrada) return
+      const d = proximaCobranca(o)
       if (d < de || d > ate) return
-      itens.push({ chave: `oc-${o.id}`, origem: 'orcamento', categoria: 'orcamento', data: d, titulo: `Cobrar orçamento — ${o.cliente_nome ?? 'sem cliente'}`, sub: `orçamento de ${formatMoney(Number(o.valor_total))}`, valor: Number(o.valor_total), refId: o.id })
+      const vez = (o.cobrancas ?? []).length
+      itens.push({ chave: `oc-${o.id}`, origem: 'orcamento', categoria: 'orcamento', data: d, titulo: `${vez > 0 ? 'Cobrar de novo' : 'Cobrar orçamento'} — ${quem}`, sub: `orçamento de ${formatMoney(Number(o.valor_total))}${vez > 0 ? ` · já cobrou ${vez}×` : ''}`, valor: Number(o.valor_total), refId: o.id })
     })
     return itens
       .filter(i => cats.has(i.categoria))
@@ -197,7 +225,13 @@ export function Agenda() {
   function abrirItem(i: ItemAgenda) {
     if (i.origem === 'entrega') { navigate('/pedidos'); return }
     if (i.origem === 'conta' || i.origem === 'receber') { navigate('/financeiro'); return }
-    if (i.origem === 'orcamento') { navigate('/orcamento'); return }
+    if (i.origem === 'orcamento') {
+      const o = orcApi.find(x => x.id === i.refId)
+      if (o && !i.concluido && !o.convertido) abrirCobranca(o)
+      else navigate('/orcamento')
+      return
+    }
+    if (i.origem === 'rotina' && i.concluido) { setItemAberto(i); return }
     if (i.origem === 'rotina') {
       const r = rotinasApi.find(x => x.id === i.refId)
       if (r && !i.previsto) abrirConcluir(r)
@@ -227,6 +261,23 @@ export function Agenda() {
       setModalEvento(false); reloadEventos()
     } catch (err) { alert('Não deu pra salvar.\n\nMotivo: ' + motivoErro(err)) } finally { setSalvando(false) }
   }
+  function abrirCobranca(o: OrcamentoApiRow) {
+    setCobranca({ orc: o, data: hoje, dias: String(prazo('recobrarOrcamento')) })
+  }
+  /** Cobrei: registra o dia e marca o próximo lembrete. Adiar: só muda o lembrete. Parar: não lembra mais. */
+  async function salvarCobranca(acao: 'cobrei' | 'adiar' | 'parar') {
+    if (!cobranca) return
+    const dias = Math.max(1, Math.round(lerValor(cobranca.dias)) || 5)
+    const corpo = acao === 'cobrei' ? { cobrei_em: cobranca.data, proxima: somarDias(cobranca.data, dias) }
+      : acao === 'adiar' ? { proxima: somarDias(hoje, dias) }
+      : { encerrar: true }
+    setSalvando(true)
+    try {
+      await api.patch(`/api/orcamentos?id=${cobranca.orc.id}&acao=cobranca`, corpo)
+      setCobranca(null); reloadOrc()
+    } catch (err) { alert('Não deu pra salvar.\n\nMotivo: ' + motivoErro(err)) } finally { setSalvando(false) }
+  }
+
   async function concluirEvento(id: string, concluido: boolean) {
     try { await api.patch(`/api/agenda?id=${id}`, { concluido }); setItemAberto(null); reloadEventos() }
     catch (err) { alert('Não deu pra salvar.\n\nMotivo: ' + motivoErro(err)) }
@@ -303,9 +354,9 @@ export function Agenda() {
         className={`block text-[10.5px] font-semibold leading-tight rounded px-1.5 py-[3px] line-clamp-2 break-words cursor-pointer hover:opacity-80
           ${atrasado ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300' : categoriaInfo[i.categoria].chip}
           ${i.previsto ? 'opacity-55 border border-dashed border-current bg-transparent' : ''}
-          ${i.concluido ? 'line-through opacity-50' : ''}`}
+          ${i.concluido ? 'opacity-60' : ''}`}
       >
-        {!compacto && i.horario ? i.horario.slice(0, 5) + ' ' : ''}{i.titulo}{i.origem === 'rotina' && i.equip ? ` · ${i.equip}` : ''}
+        {i.concluido ? '✓ ' : ''}{!compacto && i.horario ? i.horario.slice(0, 5) + ' ' : ''}{i.titulo}{i.origem === 'rotina' && i.equip ? ` · ${i.equip}` : ''}
       </span>
     )
   }
@@ -332,13 +383,16 @@ export function Agenda() {
         </div>
         {!i.concluido && !i.previsto && <Badge color={sit.cor}>{!mostrarData && Math.abs(diasAte(i.data)) > 1 && sit.cor !== 'gray' ? `${formatarDataBR(i.data).slice(0, 5)} · ` : ''}{sit.texto}</Badge>}
         {i.concluido && <Badge color="green">feito</Badge>}
-        {r && !i.previsto && (
+        {r && !i.previsto && !i.concluido && (
           <button onClick={() => abrirConcluir(r)} className="text-xs font-semibold px-2.5 h-7 rounded-lg bg-[var(--accent)] text-[var(--primary)] flex items-center gap-1 whitespace-nowrap"><Check size={12} />Feito</button>
         )}
         {i.origem === 'evento' && !i.concluido && (
           <button onClick={() => concluirEvento(i.refId!, true)} title="Marcar como feito" className="w-7 h-7 rounded flex items-center justify-center text-[var(--muted-foreground)] hover:bg-[var(--muted)]"><Check size={14} /></button>
         )}
-        {(i.origem === 'entrega' || i.origem === 'conta' || i.origem === 'receber' || i.origem === 'orcamento') && (
+        {i.origem === 'orcamento' && !i.concluido && (
+          <button onClick={() => abrirItem(i)} className="text-xs font-semibold px-2.5 h-7 rounded-lg bg-[var(--accent)] text-[var(--primary)] flex items-center gap-1 whitespace-nowrap"><Check size={12} />Cobrei</button>
+        )}
+        {(i.origem === 'entrega' || i.origem === 'conta' || i.origem === 'receber' || (i.origem === 'orcamento' && i.concluido)) && (
           <button onClick={() => abrirItem(i)} title="Abrir" className="w-7 h-7 rounded flex items-center justify-center text-[var(--muted-foreground)] hover:bg-[var(--muted)]"><ArrowRight size={14} /></button>
         )}
       </div>
@@ -589,7 +643,7 @@ export function Agenda() {
                             {r.observacoes && <div className="text-[12px] text-[var(--muted-foreground)] mb-2 italic">{r.observacoes}</div>}
                             {r.historico.length === 0 ? (
                               <div className="text-[12px] text-[var(--muted-foreground)]">Ainda não foi feita nenhuma vez.</div>
-                            ) : r.historico.map(h => (
+                            ) : r.historico.slice(0, 10).map(h => (
                               <div key={h.id} className="flex justify-between text-[12px] py-1 border-b border-dashed border-[var(--border)] last:border-none">
                                 <span><b>{formatarDataBR(h.data)}</b>{h.observacao ? ` — ${h.observacao}` : ''}</span>
                                 {h.custo && Number(h.custo) > 0 && <span className="font-semibold">{formatMoney(Number(h.custo))}</span>}
@@ -648,7 +702,13 @@ export function Agenda() {
             {itemAberto.previsto && (
               <div className="text-[12.5px] text-[var(--muted-foreground)] mt-3">Data prevista: a rotina se repete. Ela vira "de verdade" quando a anterior for marcada como feita.</div>
             )}
-            {itemAberto.origem === 'rotina' && (() => {
+            {itemAberto.origem === 'rotina' && itemAberto.concluido && (
+              <div className="bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 rounded-lg p-3 mt-3 text-[13px]">
+                <div className="font-bold flex items-center gap-1.5"><Check size={14} />Feito em {formatarDataBR(itemAberto.data)}</div>
+                {itemAberto.sub && itemAberto.sub !== 'feito' && <div className="mt-0.5">{itemAberto.sub.replace(/^feito( — )?/, '')}</div>}
+              </div>
+            )}
+            {itemAberto.origem === 'rotina' && !itemAberto.concluido && (() => {
               const r = rotinasApi.find(x => x.id === itemAberto.refId)
               return r ? (
                 <div className="grid grid-cols-2 gap-2 mt-4">
@@ -664,6 +724,43 @@ export function Agenda() {
             )}
           </div>
         )}
+      </Modal>
+
+      {/* ---- cobrar orçamento ---- */}
+      <Modal open={!!cobranca} onClose={() => setCobranca(null)} title={cobranca ? `Cobrar orçamento — ${cobranca.orc.cliente_nome ?? 'sem cliente'}` : ''}>
+        {cobranca && (() => {
+          const o = cobranca.orc
+          const feitas = o.cobrancas ?? []
+          const dias = Math.max(1, Math.round(lerValor(cobranca.dias)) || 5)
+          return (
+            <div>
+              <div className="grid grid-cols-3 gap-2 mb-4">
+                <div className="bg-[var(--muted)] rounded-lg p-3"><div className="text-[11px] font-semibold text-[var(--muted-foreground)]">Valor</div><div className="text-sm font-bold mt-0.5">{formatMoney(Number(o.valor_total))}</div></div>
+                <div className="bg-[var(--muted)] rounded-lg p-3"><div className="text-[11px] font-semibold text-[var(--muted-foreground)]">Orçamento de</div><div className="text-sm font-bold mt-0.5">{formatarDataBR(soData(o.criado_em))}</div></div>
+                <div className="bg-[var(--muted)] rounded-lg p-3"><div className="text-[11px] font-semibold text-[var(--muted-foreground)]">Lembrete</div><div className="text-sm font-bold mt-0.5">{formatarDataBR(proximaCobranca(o))}</div></div>
+              </div>
+              {feitas.length > 0 && (
+                <div className="text-[12.5px] text-[var(--muted-foreground)] mb-3">
+                  Já cobrou {feitas.length === 1 ? '1 vez' : `${feitas.length} vezes`}: {feitas.map(f => formatarDataBR(soData(f)).slice(0, 5)).join(', ')}
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-x-4">
+                <div><Label>Cobrei em</Label><Input type="date" value={cobranca.data} onChange={e => setCobranca(c => (c ? { ...c, data: e.target.value } : c))} /></div>
+                <div><Label>Lembrar de novo em (dias)</Label><Input inputMode="numeric" value={cobranca.dias} onChange={e => setCobranca(c => (c ? { ...c, dias: e.target.value } : c))} /></div>
+              </div>
+              <Button variant="gradient" className="w-full" disabled={salvando || !cobranca.data} onClick={() => salvarCobranca('cobrei')}>
+                <Check size={15} />Cobrei — lembrar de novo em {formatarDataBR(somarDias(cobranca.data || hoje, dias)).slice(0, 5)}
+              </Button>
+              <div className="grid grid-cols-2 gap-2 mt-2">
+                <Button variant="ghost" disabled={salvando} onClick={() => salvarCobranca('adiar')} title="Só muda o lembrete, sem registrar cobrança">Adiar {dias} dias</Button>
+                <Button variant="ghost" disabled={salvando} onClick={() => salvarCobranca('parar')}>Parar de lembrar</Button>
+              </div>
+              <button onClick={() => { setCobranca(null); navigate('/orcamento') }} className="w-full mt-3 text-[12.5px] font-semibold text-[var(--primary)] flex items-center justify-center gap-1">
+                Abrir orçamentos salvos<ArrowRight size={13} />
+              </button>
+            </div>
+          )
+        })()}
       </Modal>
 
       {/* ---- compromisso ---- */}
