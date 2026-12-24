@@ -26,6 +26,7 @@ export interface ClienteScout { id: string; nome: string; criado_em?: string | n
 export interface OrcamentoScout { id: string; cliente_nome: string | null; valor_total: string; convertido: boolean; criado_em: string }
 export interface RotinaScout { id: string; titulo: string; tipo: string; equipamento_nome: string | null; proxima_data: string; ativo: boolean }
 export interface CatalogoScout { id: string; codigo: string; nome: string; ativo: boolean; preco_padrao?: string | null; tempo_impressao_h?: string | null; peso_padrao_g?: string | null; materiais_padrao?: { material_id: string; peso_g: number }[] | null }
+export interface GeralScout { nome: string; categoria: string; unidade: string; quantidade: string; minimo: string; custo_unitario?: string; equipamento_nome?: string | null }
 export interface ProntoScout { nome: string; quantidade: number | string; custo_unitario: string | null; preco_venda?: string | null }
 
 export interface DadosScout {
@@ -43,6 +44,7 @@ export interface DadosScout {
   custosFixos: CustoFixo[]
   perdas: PerdaConsumo[]
   prontos: ProntoScout[]
+  gerais?: GeralScout[]
 }
 
 // ------------------------------------------------------------------ utilidades
@@ -213,6 +215,10 @@ export function montarRetrato(d: DadosScout, prefs: Preferencias, hoje: string) 
         }
       }),
       lista_de_compras: compras.map(i => ({ material: i.material.nome, motivo: i.motivo, rolos: i.rolos, custo_estimado: r2(i.custoEstimado) })),
+      materiais_uso_geral: (d.gerais ?? []).map(g => ({
+        nome: g.nome, tipo: g.categoria, tem: Number(g.quantidade) || 0, minimo: Number(g.minimo) || 0, unidade: g.unidade,
+        comprar: Number(g.minimo) > 0 && (Number(g.quantidade) || 0) <= Number(g.minimo), impressora: g.equipamento_nome ?? null
+      })),
       materiais_extras: d.extras.map(e => ({
         id: e.id, nome: e.nome, unidade: e.unidade, custo_unitario: r2(custoUnExtra(e)),
         disponivel: Math.round((Number(e.quantidade) - Number(e.quantidade_usada ?? 0)) * 100) / 100
@@ -376,7 +382,8 @@ const FONTES: Record<keyof DadosScout, string> = {
   pedidos: '/api/pedidos', lancamentos: '/api/lancamentos?todos=1', movimentos: '/api/lancamentos?recurso=movimentos',
   investimentos: '/api/lancamentos?recurso=investimentos', materiais: '/api/materiais', extras: '/api/custos?tipo=extras',
   equipamentos: '/api/equipamentos', clientes: '/api/clientes', orcamentos: '/api/orcamentos', rotinas: '/api/agenda?recurso=rotinas',
-  catalogo: '/api/catalogo', custosFixos: '/api/custos?tipo=operacionais', perdas: '/api/perdas', prontos: '/api/produtos-prontos'
+  catalogo: '/api/catalogo', custosFixos: '/api/custos?tipo=operacionais', perdas: '/api/perdas', prontos: '/api/produtos-prontos',
+  gerais: '/api/materiais?recurso=gerais'
 }
 let cache: { em: number; dados: DadosScout } | null = null
 
