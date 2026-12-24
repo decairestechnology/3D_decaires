@@ -892,7 +892,7 @@ export function Orcamento() {
 
                 {extrasApi.length > 0 && (
                   <>
-                    <Label>Materiais extras (parafuso, ímã, embalagem...)</Label>
+                    <Label>Materiais de produção (argola, ímã, embalagem...)</Label>
                     {it.extras.length > 0 && (
                       <div className="flex flex-col gap-2 mb-2">
                         {it.extras.map(l => {
@@ -921,7 +921,7 @@ export function Orcamento() {
                       onClick={() => adicionarExtraLinha(it.id)}
                       className="text-xs font-semibold text-[var(--primary)] flex items-center gap-1 mb-3"
                     >
-                      <Plus size={12} />Adicionar material extra
+                      <Plus size={12} />Adicionar material de produção
                     </button>
                   </>
                 )}
