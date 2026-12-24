@@ -20,6 +20,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'no-store')
   const id = pegarId(req)
 
+  // Materiais de uso geral (álcool, bico, lixa, caixa de envio...) — ver migração 034
+  if (req.query.recurso === 'gerais') return await gerais(req, res, id)
+
   if (req.method === 'GET') {
     const materiais = await sql`SELECT * FROM materiais ORDER BY nome`
     return res.status(200).json(materiais)
@@ -104,6 +107,105 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       return res.status(500).json({ error: msg.slice(0, 300) })
     }
+  }
+
+  return res.status(405).json({ error: 'Método não permitido' })
+}
+
+// ------------------------------------------------------------------ uso geral
+
+const CATEGORIAS_GERAIS = ['limpeza', 'reposicao', 'ferramentas', 'armazenamento', 'envio', 'outros']
+const num = (v: unknown) => { const n = Number(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : NaN }
+const dataValida = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : new Date().toISOString().slice(0, 10))
+
+async function gerais(req: VercelRequest, res: VercelResponse, id?: string) {
+  if (req.method === 'GET') {
+    const linhas = await sql`
+      SELECT g.*, e.nome AS equipamento_nome
+      FROM materiais_gerais g LEFT JOIN equipamentos e ON e.id = g.equipamento_id
+      ORDER BY g.categoria, g.nome
+    `
+    return res.status(200).json(linhas)
+  }
+
+  // Comprei: soma no estoque, guarda o preço por unidade e (se pedir) lança a despesa
+  if (req.method === 'POST' && req.query.acao === 'compra') {
+    const { quantidade, valor_pago, data, lancar_despesa } = req.body ?? {}
+    const q = num(quantidade)
+    const valor = Math.round((num(valor_pago) || 0) * 100) / 100
+    if (!id || !(q > 0)) return res.status(400).json({ error: 'Informe quanto chegou.' })
+    const [g] = await sql`SELECT id, nome, categoria, unidade FROM materiais_gerais WHERE id = ${id}`
+    if (!g) return res.status(404).json({ error: 'Material não encontrado' })
+    const unit = valor > 0 ? Math.round((valor / q) * 100) / 100 : null
+    const [atualizado] = await sql`
+      UPDATE materiais_gerais SET quantidade = quantidade + ${q}, custo_unitario = COALESCE(${unit}, custo_unitario), atualizado_em = now()
+      WHERE id = ${id} RETURNING *
+    `
+    let lancamentoId: string | null = null
+    if (lancar_despesa && valor > 0) {
+      // Peça de reposição, limpeza e ferramenta = manutenção; embalagem de envio = materiais
+      const categoria = g.categoria === 'envio' ? 'materiais' : 'manutencao'
+      const [l] = await sql`
+        INSERT INTO lancamentos_financeiros (data, descricao, tipo, valor, categoria, status)
+        VALUES (${dataValida(data)}, ${`Compra — ${g.nome} (${String(q).replace('.', ',')} ${g.unidade})`}, 'despesa', ${valor}, ${categoria}, 'pago')
+        RETURNING id
+      `
+      lancamentoId = l.id
+    }
+    return res.status(200).json({ material: atualizado, lancamento_id: lancamentoId })
+  }
+
+  // Usei: tira do estoque (não fica negativo)
+  if (req.method === 'POST' && req.query.acao === 'uso') {
+    const q = num(req.body?.quantidade)
+    if (!id || !(q > 0)) return res.status(400).json({ error: 'Informe quanto usou.' })
+    const [atualizado] = await sql`
+      UPDATE materiais_gerais SET quantidade = GREATEST(quantidade - ${q}, 0), atualizado_em = now()
+      WHERE id = ${id} RETURNING *
+    `
+    if (!atualizado) return res.status(404).json({ error: 'Material não encontrado' })
+    return res.status(200).json(atualizado)
+  }
+
+  const corpo = req.body ?? {}
+  const categoria = CATEGORIAS_GERAIS.includes(corpo.categoria) ? corpo.categoria : null
+  const campo = (v: unknown) => { const n = num(v); return v === undefined || v === null || v === '' || Number.isNaN(n) ? null : Math.max(n, 0) }
+
+  if (req.method === 'POST') {
+    const nome = typeof corpo.nome === 'string' ? corpo.nome.trim() : ''
+    if (!nome) return res.status(400).json({ error: 'Informe o nome.' })
+    const [novo] = await sql`
+      INSERT INTO materiais_gerais (nome, categoria, unidade, quantidade, minimo, custo_unitario, equipamento_id, observacoes)
+      VALUES (${nome}, ${categoria ?? 'outros'}, ${corpo.unidade || 'un'}, ${campo(corpo.quantidade) ?? 0}, ${campo(corpo.minimo) ?? 0},
+        ${campo(corpo.custo_unitario) ?? 0}, ${corpo.equipamento_id || null}, ${corpo.observacoes || null})
+      RETURNING *
+    `
+    return res.status(201).json(novo)
+  }
+
+  if (req.method === 'PATCH' && id) {
+    const mexeEquip = corpo.equipamento_id !== undefined
+    const mexeObs = corpo.observacoes !== undefined
+    const [atualizado] = await sql`
+      UPDATE materiais_gerais SET
+        nome = COALESCE(${typeof corpo.nome === 'string' && corpo.nome.trim() ? corpo.nome.trim() : null}, nome),
+        categoria = COALESCE(${categoria}, categoria),
+        unidade = COALESCE(${corpo.unidade || null}, unidade),
+        quantidade = COALESCE(${campo(corpo.quantidade)}, quantidade),
+        minimo = COALESCE(${campo(corpo.minimo)}, minimo),
+        custo_unitario = COALESCE(${campo(corpo.custo_unitario)}, custo_unitario),
+        equipamento_id = CASE WHEN ${mexeEquip} THEN ${corpo.equipamento_id || null}::uuid ELSE equipamento_id END,
+        observacoes = CASE WHEN ${mexeObs} THEN ${corpo.observacoes || null} ELSE observacoes END,
+        atualizado_em = now()
+      WHERE id = ${id} RETURNING *
+    `
+    if (!atualizado) return res.status(404).json({ error: 'Material não encontrado' })
+    return res.status(200).json(atualizado)
+  }
+
+  if (req.method === 'DELETE' && id) {
+    await sql`DELETE FROM materiais_gerais WHERE id = ${id}`
+    return res.status(204).end()
   }
 
   return res.status(405).json({ error: 'Método não permitido' })
