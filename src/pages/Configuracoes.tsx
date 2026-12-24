@@ -27,7 +27,7 @@ const ABAS: [Aba, string, typeof Building2][] = [
 /** O que entra no backup: uma aba da planilha por assunto. */
 const FONTES_BACKUP: [string, string][] = [
   ['Clientes', '/api/clientes'], ['Pedidos', '/api/pedidos'], ['Orçamentos', '/api/orcamentos'], ['Catálogo', '/api/catalogo'],
-  ['Filamentos', '/api/materiais'], ['Materiais extras', '/api/custos?tipo=extras'], ['Produtos prontos', '/api/produtos-prontos'],
+  ['Filamentos', '/api/materiais'], ['Materiais de produção', '/api/custos?tipo=extras'], ['Materiais de uso geral', '/api/materiais?recurso=gerais'], ['Produtos prontos', '/api/produtos-prontos'],
   ['Perdas', '/api/perdas'], ['Custos fixos', '/api/custos?tipo=operacionais'], ['Lançamentos', '/api/lancamentos?todos=1'],
   ['Categorias financeiras', '/api/lancamentos?recurso=categorias'], ['Investimentos', '/api/lancamentos?recurso=investimentos'],
   ['Equipamentos', '/api/equipamentos'], ['Agenda', '/api/agenda'], ['Rotinas', '/api/agenda?recurso=rotinas'], ['Códigos', '/api/custos?tipo=codigos']
@@ -294,7 +294,7 @@ export function Configuracoes() {
             <div className="flex gap-4 flex-wrap items-start">
               <Card className="flex-1 min-w-[300px] max-w-[460px] !p-5">
                 <div className="text-[15px] font-bold mb-1">Códigos de material</div>
-                <div className="text-[12.5px] text-[var(--muted-foreground)] mb-3">Cada tipo de material extra ganha um prefixo. Em Custos → Materiais extras o número sai sozinho (CHV-001, CHV-002…).</div>
+                <div className="text-[12.5px] text-[var(--muted-foreground)] mb-3">Cada tipo de material de produção ganha um prefixo. Em Estoque → Materiais de produção o número sai sozinho (CHV-001, CHV-002…).</div>
                 {[['FIL', 'Filamento'], ['PRD', 'Produto do catálogo']].map(([p, d]) => (
                   <div key={p} className="flex items-center gap-2 py-1.5 text-[13px] border-b border-[var(--border)]">
                     <span className="inline-flex items-center gap-1 font-mono text-xs font-bold bg-[var(--muted)] px-2 py-1 rounded"><Tag size={11} />{p}</span>
