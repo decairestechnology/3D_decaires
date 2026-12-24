@@ -762,7 +762,7 @@ export function Pedidos() {
                   <button type="button" onClick={() => adicionarMaterial(item.id)} className="text-xs font-semibold text-[var(--primary)] flex items-center gap-1 mb-2">
                     <Plus size={12} />Adicionar cor
                   </button>
-                  <Label>Materiais extras por unidade (ímã, argola, embalagem...)</Label>
+                  <Label>Materiais de produção por unidade (argola, ímã, embalagem...)</Label>
                   {item.extras.length > 0 && (
                     <div className="flex flex-col gap-2 mb-2">
                       {item.extras.map(l => {
@@ -791,9 +791,9 @@ export function Pedidos() {
                     </div>
                   )}
                   <button type="button" onClick={() => adicionarExtra(item.id)} className="text-xs font-semibold text-[var(--primary)] flex items-center gap-1 mb-1">
-                    <Plus size={12} />Adicionar material extra
+                    <Plus size={12} />Adicionar material de produção
                   </button>
-                  <div className="text-[11px] text-[var(--muted-foreground)] mb-2">O filamento e os extras saem do estoque sozinhos quando o pedido entra em produção.</div>
+                  <div className="text-[11px] text-[var(--muted-foreground)] mb-2">O filamento e os materiais de produção saem do estoque sozinhos quando o pedido entra em produção.</div>
                   <Label>Link do arquivo (STL/3MF)</Label>
                   <Input placeholder="https://..." value={item.link_arquivo} onChange={e => atualizarItem(item.id, 'link_arquivo', e.target.value)} />
                 </>
