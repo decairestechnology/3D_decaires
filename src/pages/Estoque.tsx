@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
   Plus, AlertTriangle, Trash2, Boxes, Banknote, TrendingUp, Pencil, RefreshCw, Tag, Search, ShoppingCart,
-  PackagePlus, Clock, MessageCircle, CalendarPlus, CheckCircle2, Flame, Layers, ArrowRight
+  PackagePlus, Clock, MessageCircle, CalendarPlus, CheckCircle2, Flame, Layers, ArrowRight, Package, Wrench
 } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
 import { Card } from '@/components/ui/Card'
@@ -18,6 +18,8 @@ import { formatarDataBR } from '@/lib/date'
 import { hojeLocal, motivoErro } from '@/lib/financeiro'
 import { carregarPreferencias, salvarPreferencias, nomeEmpresa, prazo } from '@/lib/settings'
 import { linkWhatsApp } from '@/lib/pedidos'
+import { MateriaisProducao } from '@/components/estoque/MateriaisProducao'
+import { MateriaisGerais, baixoGeral, qtdGeral, CATEGORIAS_GERAIS, type GeralApiRow } from '@/components/estoque/MateriaisGerais'
 import {
   MaterialEstoque, PedidoConsumo, calcularConsumo, listaDeCompras, nivelMaterial, precoMedioAposCompra,
   resumoPerdas, corDoMaterial, tipoDoMaterial, NivelEstoque, DIAS_JANELA_CONSUMO
@@ -33,7 +35,7 @@ interface CatalogoApiRow {
 interface PerdaApiRow { id: string; peso_perdido_g: string; motivo: string | null; custo: string | null; data: string; material_id: string | null; material_nome: string | null }
 interface ExtraApiRow { id: string; nome: string; codigo: string | null; unidade: string; quantidade: string; quantidade_usada: string; custo_total: string; alerta_estoque_baixo: string }
 
-type Aba = 'filamentos' | 'compras' | 'perdas' | 'produtos'
+type Aba = 'filamentos' | 'producao' | 'gerais' | 'compras' | 'perdas' | 'produtos'
 type FiltroNivel = 'todos' | NivelEstoque
 
 const corNivel: Record<NivelEstoque, { badge: 'red' | 'amber' | 'green'; label: string; bar: string }> = {
@@ -63,7 +65,7 @@ function Bolinha({ nome, tamanho = 30 }: { nome: string; tamanho?: number }) {
 export function Estoque() {
   const navigate = useNavigate()
   const hoje = hojeLocal()
-  const [aba, setAba] = useState<Aba>('filamentos')
+  const [aba, setAba] = useState<Aba>(() => ((window.history.state?.usr as { aba?: Aba } | null)?.aba) ?? 'filamentos')
   const [modalOpen, setModalOpen] = useState(false)
   const [modalPerdaOpen, setModalPerdaOpen] = useState(false)
   const [salvando, setSalvando] = useState(false)
@@ -83,7 +85,11 @@ export function Estoque() {
   const { data: perdasApi, reload: reloadPerdas } = useApi<PerdaApiRow[]>('/api/perdas', [])
   const { data: catalogoData } = useApi<CatalogoApiRow[]>('/api/catalogo', [])
   const { data: pedidosApi } = useApi<PedidoConsumo[]>('/api/pedidos', [])
-  const { data: extrasApi } = useApi<ExtraApiRow[]>('/api/custos?tipo=extras', [])
+  const { data: extrasApi, reload: reloadExtras } = useApi<ExtraApiRow[]>('/api/custos?tipo=extras', [])
+  const { data: geraisApi, reload: reloadGerais } = useApi<GeralApiRow[]>('/api/materiais?recurso=gerais', [])
+  // Botão "Novo" do topo abre o cadastro dentro da aba de materiais (contador muda = abrir)
+  const [novoProducao, setNovoProducao] = useState(0)
+  const [novoGeral, setNovoGeral] = useState(0)
   const catalogoApi = catalogoData.filter(p => p.ativo)
   // Veio do Catálogo ("Produzir pro estoque"): abre o cadastro de produto pronto já preenchido.
   const location = useLocation()
@@ -115,6 +121,8 @@ export function Estoque() {
   const extrasBaixos = extrasApi
     .map(e => ({ ...e, saldo: Number(e.quantidade) - Number(e.quantidade_usada), alerta: Number(e.alerta_estoque_baixo) }))
     .filter(e => e.alerta > 0 && e.saldo <= e.alerta)
+  const geraisBaixos = geraisApi.filter(baixoGeral)
+  const paraComprar = compras.length + extrasBaixos.length + geraisBaixos.length
   const rPerdas = useMemo(() => resumoPerdas(perdasApi, pedidosApi, hoje), [perdasApi, pedidosApi, hoje])
   const valorFilamento = materiais.reduce((s, m) => s + Math.max(m.estoqueG, 0) / 1000 * m.precoKg, 0)
   const totalG = materiais.reduce((s, m) => s + Math.max(m.estoqueG, 0), 0)
@@ -270,7 +278,8 @@ export function Estoque() {
   function textoLista() {
     const linhas = compras.map(c => `• ${c.material.nome}${c.material.marca ? ` (${c.material.marca})` : ''}: ${c.rolos} rolo${c.rolos > 1 ? 's' : ''} de ${g2txt(c.material.capacidadeG)} — ~${formatMoney(c.custoEstimado)}`)
     const extras = extrasBaixos.map(e => `• ${e.nome}: repor (tem ${e.saldo} ${e.unidade})`)
-    return [`🛒 Lista de compras — ${nomeEmpresa()}`, '', ...(linhas.length ? ['Filamentos:', ...linhas] : []), ...(extras.length ? ['', 'Extras:', ...extras] : []),
+    const gerais = geraisBaixos.map(g => `• ${g.nome}: repor (tem ${String(qtdGeral(g)).replace('.', ',')} ${g.unidade})`)
+    return [`🛒 Lista de compras — ${nomeEmpresa()}`, '', ...(linhas.length ? ['Filamentos:', ...linhas] : []), ...(extras.length ? ['', 'Materiais de produção:', ...extras] : []), ...(gerais.length ? ['', 'Uso geral:', ...gerais] : []),
       '', `Total estimado (filamentos): ${formatMoney(totalCompra)}`].join('\n')
   }
   async function agendarCompra() {
@@ -305,12 +314,12 @@ export function Estoque() {
       <div className="flex justify-between items-center mb-4 flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-semibold m-0">Estoque</h1>
-          <p className="text-[var(--muted-foreground)] text-sm mt-0.5">Filamentos, compras, perdas e produtos prontos</p>
+          <p className="text-[var(--muted-foreground)] text-sm mt-0.5">Filamentos, materiais, compras, perdas e produtos prontos</p>
         </div>
         <div className="flex gap-2">
-          {aba !== 'produtos' && materiais.length > 0 && <Button variant="ghost" onClick={() => abrirCompra()}><PackagePlus size={15} />Registrar compra</Button>}
-          <Button variant="gradient" onClick={aba === 'perdas' ? abrirNovaPerda : abrirNovo}>
-            <Plus size={15} />{aba === 'produtos' ? 'Novo produto pronto' : aba === 'perdas' ? 'Registrar perda' : 'Novo material'}
+          {(aba === 'filamentos' || aba === 'compras') && materiais.length > 0 && <Button variant="ghost" onClick={() => abrirCompra()}><PackagePlus size={15} />Registrar compra de filamento</Button>}
+          <Button variant="gradient" onClick={aba === 'perdas' ? abrirNovaPerda : aba === 'producao' ? () => setNovoProducao(n => n + 1) : aba === 'gerais' ? () => setNovoGeral(n => n + 1) : abrirNovo}>
+            <Plus size={15} />{aba === 'produtos' ? 'Novo produto pronto' : aba === 'perdas' ? 'Registrar perda' : aba === 'producao' ? 'Novo material de produção' : aba === 'gerais' ? 'Novo material de uso geral' : 'Novo filamento'}
           </Button>
         </div>
       </div>
@@ -326,7 +335,7 @@ export function Estoque() {
       <div className="flex gap-4 flex-wrap mb-5">
         {[
           { rot: 'Valor em filamento', v: formatMoney(valorFilamento), sub: `${g2txt(totalG)} em ${materiais.length} material(is)`, icone: Banknote, cor: '', aba: 'filamentos' as Aba },
-          { rot: 'Para comprar', v: String(compras.length + extrasBaixos.length), sub: compras.length ? `~${formatMoney(totalCompra)} em filamento` : 'nada urgente', icone: ShoppingCart, cor: compras.length ? 'text-amber-600 dark:text-amber-400' : '', aba: 'compras' as Aba },
+          { rot: 'Para comprar', v: String(paraComprar), sub: compras.length ? `~${formatMoney(totalCompra)} em filamento${extrasBaixos.length + geraisBaixos.length ? ` + ${extrasBaixos.length + geraisBaixos.length} material(is)` : ''}` : paraComprar ? `${paraComprar} material(is) no mínimo` : 'nada urgente', icone: ShoppingCart, cor: compras.length ? 'text-amber-600 dark:text-amber-400' : '', aba: 'compras' as Aba },
           { rot: 'Perdas (90 dias)', v: g2txt(rPerdas.perdidoG), sub: `${formatMoney(rPerdas.custo)}${rPerdas.taxa !== null ? ` · ${String(rPerdas.taxa).replace('.', ',')}% de falha` : ''}`, icone: Flame, cor: '', aba: 'perdas' as Aba },
           { rot: 'Produtos prontos', v: String(produtos.reduce((s, p) => s + p.quantidade, 0)), sub: `${formatMoney(produtos.reduce((s, p) => s + p.precoVenda * p.quantidade, 0))} pra vender`, icone: Boxes, cor: '', aba: 'produtos' as Aba }
         ].map(k => {
@@ -342,15 +351,19 @@ export function Estoque() {
       </div>
 
       <div className="flex items-center gap-1 bg-[var(--muted)] rounded-lg p-1 mb-4 w-fit">
-        {([['filamentos', 'Filamentos', Layers], ['compras', 'Lista de compras', ShoppingCart], ['perdas', 'Perdas', Flame], ['produtos', 'Produtos prontos', Boxes]] as [Aba, string, typeof Layers][]).map(([a, rot, I]) => (
+        {([['filamentos', 'Filamentos', Layers], ['producao', 'Materiais de produção', Package], ['gerais', 'Uso geral', Wrench], ['compras', 'Lista de compras', ShoppingCart], ['perdas', 'Perdas', Flame], ['produtos', 'Produtos prontos', Boxes]] as [Aba, string, typeof Layers][]).map(([a, rot, I]) => (
           <button key={a} onClick={() => setAba(a)} className={`px-3.5 py-1.5 rounded-md text-[13px] font-semibold flex items-center gap-1.5 ${aba === a ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'text-[var(--muted-foreground)]'}`}>
             <I size={14} />{rot}
-            {a === 'compras' && compras.length + extrasBaixos.length > 0 && (
-              <span className={`text-[10.5px] rounded-full px-1.5 ${aba === a ? 'bg-white/25' : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'}`}>{compras.length + extrasBaixos.length}</span>
+            {a === 'compras' && paraComprar > 0 && (
+              <span className={`text-[10.5px] rounded-full px-1.5 ${aba === a ? 'bg-white/25' : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'}`}>{paraComprar}</span>
             )}
           </button>
         ))}
       </div>
+
+      {/* ================= MATERIAIS ================= */}
+      {aba === 'producao' && <MateriaisProducao novo={novoProducao} onMudou={reloadExtras} />}
+      {aba === 'gerais' && <MateriaisGerais novo={novoGeral} onMudou={reloadGerais} />}
 
       {/* ================= FILAMENTOS ================= */}
       {aba === 'filamentos' && (
@@ -449,7 +462,7 @@ export function Estoque() {
                 <div className="text-[13.5px] font-bold flex items-center gap-1.5"><ShoppingCart size={15} className="text-[var(--primary)]" />Filamentos pra comprar</div>
                 <div className="text-[11.5px] text-[var(--muted-foreground)]">Abaixo do alerta (já descontando o que está separado pra pedidos) ou acabando em menos de {prazo('estoqueAcabando')} dias. A sugestão cobre {prazo('coberturaCompra')} dias de uso.</div>
               </div>
-              {compras.length > 0 && (
+              {paraComprar > 0 && (
                 <div className="flex gap-2">
                   <button onClick={() => window.open(linkWhatsApp(null, textoLista()), '_blank')} className="text-xs font-semibold px-3 h-8 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900 flex items-center gap-1.5"><MessageCircle size={13} />Mandar lista no WhatsApp</button>
                   <button onClick={agendarCompra} className="text-xs font-semibold px-3 h-8 rounded-lg border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--primary)] flex items-center gap-1.5"><CalendarPlus size={13} />Agendar compra</button>
@@ -486,16 +499,31 @@ export function Estoque() {
           </Card>
           <Card className="p-0">
             <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between">
-              <div className="text-[13.5px] font-bold flex items-center gap-1.5"><Boxes size={15} className="text-[var(--primary)]" />Materiais extras acabando</div>
-              <button onClick={() => navigate('/custos')} className="text-xs font-semibold text-[var(--primary)] flex items-center gap-1 hover:underline">Abrir em Custos <ArrowRight size={12} /></button>
+              <div className="text-[13.5px] font-bold flex items-center gap-1.5"><Package size={15} className="text-[var(--primary)]" />Materiais de produção acabando</div>
+              <button onClick={() => setAba('producao')} className="text-xs font-semibold text-[var(--primary)] flex items-center gap-1 hover:underline">Abrir <ArrowRight size={12} /></button>
             </div>
             {extrasBaixos.length === 0 ? (
-              <div className="px-4 pb-4 text-[13px] text-[var(--muted-foreground)]">Embalagens, chaveiros, LEDs e outros extras estão em dia (só aparecem aqui os que têm alerta cadastrado).</div>
+              <div className="px-4 pb-4 text-[13px] text-[var(--muted-foreground)]">Argolas, embalagens, ímãs e outros materiais de produção estão em dia (só aparecem aqui os que têm alerta cadastrado).</div>
             ) : extrasBaixos.map(e => (
               <div key={e.id} className="flex items-center gap-3 px-4 py-2.5 border-t border-[var(--border)]">
                 <div className="flex-1"><div className="text-[13.5px] font-semibold">{e.nome}</div><div className="text-[11.5px] text-[var(--muted-foreground)]">{e.codigo ?? ''}</div></div>
                 <span className={`text-[13px] font-bold ${e.saldo <= 0 ? 'text-red-600' : 'text-amber-600'}`}>tem {e.saldo} {e.unidade}</span>
                 <span className="text-[12px] text-[var(--muted-foreground)]">alerta: {e.alerta}</span>
+              </div>
+            ))}
+          </Card>
+          <Card className="p-0 mt-4">
+            <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between">
+              <div className="text-[13.5px] font-bold flex items-center gap-1.5"><Wrench size={15} className="text-[var(--primary)]" />Uso geral no mínimo</div>
+              <button onClick={() => setAba('gerais')} className="text-xs font-semibold text-[var(--primary)] flex items-center gap-1 hover:underline">Abrir <ArrowRight size={12} /></button>
+            </div>
+            {geraisBaixos.length === 0 ? (
+              <div className="px-4 pb-4 text-[13px] text-[var(--muted-foreground)]">Álcool, cola, bicos, lixas e outros itens de uso geral estão em dia.</div>
+            ) : geraisBaixos.map(g => (
+              <div key={g.id} className="flex items-center gap-3 px-4 py-2.5 border-t border-[var(--border)]">
+                <div className="flex-1"><div className="text-[13.5px] font-semibold">{g.nome}</div><div className="text-[11.5px] text-[var(--muted-foreground)]">{CATEGORIAS_GERAIS.find(c => c.id === g.categoria)?.nome ?? 'Outros'}{g.equipamento_nome ? ` · ${g.equipamento_nome}` : ''}{Number(g.custo_unitario) > 0 ? ` · último preço ${formatMoney(Number(g.custo_unitario))}` : ''}</div></div>
+                <span className={`text-[13px] font-bold ${qtdGeral(g) <= 0 ? 'text-red-600' : 'text-amber-600'}`}>tem {String(qtdGeral(g)).replace('.', ',')} {g.unidade}</span>
+                <span className="text-[12px] text-[var(--muted-foreground)]">mínimo: {String(Number(g.minimo)).replace('.', ',')}</span>
               </div>
             ))}
           </Card>
