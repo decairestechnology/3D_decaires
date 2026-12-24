@@ -46,6 +46,8 @@ export function Maquinario() {
   const { data: pedidosApi } = useApi<PedidoMaquina[]>('/api/pedidos', [])
   const { data: catalogoApi } = useApi<CatalogoApiRow[]>('/api/catalogo', [])
   const { data: extrasApi } = useApi<ExtraApiRow[]>('/api/custos?tipo=extras', [])
+  // Peças de reposição agora ficam em Estoque → Uso geral (tipo "Peças de reposição")
+  const { data: geraisApi } = useApi<{ id: string; nome: string; categoria: string; unidade: string; quantidade: string; minimo: string; equipamento_nome: string | null }[]>('/api/materiais?recurso=gerais', [])
   const [modalOpen, setModalOpen] = useState(false)
   const [modalManutencao, setModalManutencao] = useState<{ id: string; nome: string } | null>(null)
   const [formManutencao, setFormManutencao] = useState(formManutencaoVazio)
@@ -274,11 +276,23 @@ export function Maquinario() {
         <Card className="p-0">
           <div className="px-4 pt-3.5 pb-2.5 flex items-center justify-between">
             <span className="text-[14px] font-bold flex items-center gap-1.5"><Package size={15} className="text-[var(--primary)]" />Peças de reposição</span>
-            <button onClick={() => navigate('/custos')} className="text-xs font-semibold text-[var(--primary)] flex items-center gap-1 hover:underline">Gerenciar em Custos <ArrowRight size={12} /></button>
+            <button onClick={() => navigate('/estoque', { state: { aba: 'gerais' } })} className="text-xs font-semibold text-[var(--primary)] flex items-center gap-1 hover:underline">Gerenciar no Estoque <ArrowRight size={12} /></button>
           </div>
-          {pecas.length === 0 ? (
-            <div className="px-4 pb-4 text-[12.5px] text-[var(--muted-foreground)]">Cadastre bico, correia, PEI, termistor… em <b>Custos → Materiais extras</b> com o tipo <b>PEC</b>. Aparecem aqui com alerta e entram na lista de compras.</div>
-          ) : pecas.map(p => (
+          {pecas.length === 0 && geraisApi.filter(g => g.categoria === 'reposicao').length === 0 ? (
+            <div className="px-4 pb-4 text-[12.5px] text-[var(--muted-foreground)]">Cadastre bico, correia, PEI, termistor… em <b>Estoque → Uso geral</b> com o tipo <b>Peças de reposição</b>. Aparecem aqui e entram na lista de compras quando chegam no mínimo.</div>
+          ) : null}
+          {geraisApi.filter(g => g.categoria === 'reposicao').map(g => {
+            const qtd = Number(g.quantidade) || 0
+            const baixo = Number(g.minimo) > 0 && qtd <= Number(g.minimo)
+            return (
+              <div key={g.id} className="flex items-center gap-3 px-4 py-2.5 border-t border-[var(--border)]">
+                <span className="flex-1 text-[13px] font-semibold truncate">{g.nome}{g.equipamento_nome && <span className="font-normal text-[var(--muted-foreground)]"> · {g.equipamento_nome}</span>}</span>
+                <span className={`text-[13px] font-bold ${baixo ? 'text-red-600' : ''}`}>{String(qtd).replace('.', ',')} {g.unidade}</span>
+                {baixo && <Badge color="red">repor</Badge>}
+              </div>
+            )
+          })}
+          {pecas.map(p => (
             <div key={p.id} className="flex items-center gap-3 px-4 py-2.5 border-t border-[var(--border)]">
               <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold bg-[var(--muted)] px-1.5 py-0.5 rounded"><Tag size={9} />{p.codigo}</span>
               <span className="flex-1 text-[13px] font-semibold truncate">{p.nome}</span>
