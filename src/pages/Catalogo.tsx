@@ -693,7 +693,7 @@ export function Catalogo() {
 
         {extrasApi.length > 0 && (
           <>
-            <Label>Materiais extras (parafuso, ímã, embalagem...)</Label>
+            <Label>Materiais de produção (argola, ímã, embalagem...)</Label>
             {extrasLinhas.length > 0 && (
               <div className="flex flex-col gap-2 mb-2">
                 {extrasLinhas.map(l => {
@@ -722,7 +722,7 @@ export function Catalogo() {
               onClick={() => setExtrasLinhas(l => [...l, novaLinhaExtra()])}
               className="text-xs font-semibold text-[var(--primary)] flex items-center gap-1 mb-3"
             >
-              <Plus size={13} />Adicionar material extra
+              <Plus size={13} />Adicionar material de produção
             </button>
           </>
         )}
